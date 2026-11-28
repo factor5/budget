@@ -184,3 +184,26 @@ test.describe('duplicate check', () => {
     expect(budget.expenses()).toHaveLength(4);
   });
 });
+
+test.describe('fits the screen', () => {
+  // New used to scroll on most phones. The keypad now shrinks to fit (down to a minimum size).
+  for (const [width, height] of [[360, 720], [412, 780], [412, 915], [1280, 720]]) {
+    test(`New has no scrollbar at ${width}×${height}`, async ({ phone }) => {
+      await phone.page.setViewportSize({ width, height });
+      await phone.pickDate('2026-03-06');
+      await phone.typeAmount(12);
+      await phone.chooseCategory('храна');
+      await expect.poll(() => phone.page.evaluate(() => document.scrollingElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(0);
+    });
+  }
+
+  test('on a very short screen the last keys can still be scrolled to', async ({ phone }) => {
+    await phone.page.setViewportSize({ width: 360, height: 600 });
+    await phone.goTo('new');
+    const zero = phone.screen().getByRole('region', { name: 'Keypad' }).getByRole('button', { name: '0', exact: true });
+    await zero.scrollIntoViewIfNeeded();
+    await zero.click(); // not covered by Save
+    await phone.typeAmount(5);
+    expect(await phone.shownAmount()).toBe('5€');
+  });
+});
