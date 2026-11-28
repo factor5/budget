@@ -293,6 +293,7 @@
     const typing = document.activeElement && document.activeElement.id === 'recent-search' ? document.activeElement : null;
     const caret = typing ? [typing.selectionStart, typing.selectionEnd] : null;
     main.replaceChildren(v());
+    $('#app').classList.toggle('fit', !!main.querySelector('.add'));
     if (typing) { const box = $('#recent-search'); if (box) { box.focus(); try { box.setSelectionRange(caret[0], caret[1]); } catch (_) {} } }
     placeToast();
   }
@@ -537,17 +538,16 @@
         pick.map((c) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(S.cat === c), title: c, onclick: () => { S.cat = c; renderMain(); } }, c)),
         more ? h('button', { type: 'button', class: 'chip more', onclick: openCategorySheet }, t('more')) : null)));
 
-    const details = h('section', { class: 'block', style: 'padding-top:12px', 'aria-label': t('details') });
-    if (S.mode === 'expense') {
-      details.append(h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'pill oneoff', 'aria-pressed': String(S.oneOff), onclick: () => { S.oneOff = !S.oneOff; renderMain(); } }, svg(ICON.spark), t('oneOff'))));
-    }
+    const details = h('section', { class: 'block', style: 'padding-top:10px', 'aria-label': t('details') });
     if (S.mode === 'expense' && S.cat && isCarCat(S.cat) && S.lists.cars.length) {
       details.append(h('div', { class: 'row' }, h('span', { class: 'small muted', style: 'width:44px' }, t('car')),
         S.lists.cars.map((c) => h('button', { type: 'button', class: 'carpill', 'aria-pressed': String(S.car === c), onclick: () => { S.car = S.car === c ? '' : c; renderMain(); } }, c))));
     }
-    details.append(h('label', null, h('span', { class: 'sr' }, t('note')),
-      h('input', { class: 'input', type: 'text', placeholder: t('notePh'), value: S.note, maxlength: '120', oninput: (e) => { S.note = e.target.value; } })));
+    // One-off and the note share a line, so the form fits without scrolling.
+    details.append(h('div', { class: 'row nowrap' },
+      S.mode === 'expense' ? h('button', { type: 'button', class: 'pill oneoff', 'aria-pressed': String(S.oneOff), onclick: () => { S.oneOff = !S.oneOff; renderMain(); } }, svg(ICON.spark), t('oneOff')) : null,
+      h('label', { class: 'grow' }, h('span', { class: 'sr' }, t('note')),
+        h('input', { class: 'input', type: 'text', placeholder: t('notePh'), value: S.note, maxlength: '120', oninput: (e) => { S.note = e.target.value; } }))));
     kids.push(details);
 
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'del'];

@@ -34,7 +34,10 @@ Today that is slow and error-prone:
 - When the date is **not today**, the line is highlighted in the warning colour (amber), in light and dark theme.
 - The **Save button names the date**: `Запиши 87,40 € · Храна · 12 авг`, or `… · днес` for today.
 - The message after saving names the date when it isn't today: `Записано: 87,40 € · храна · 12 авг`.
-- The old date chip in the details row is gone. One-off stays there.
+- The old date chip in the details row is gone. One-off now shares a line with the note.
+- **No scrolling on New.** The keypad takes the height that's left (56px keys when there's room, down to 36–38px),
+  so the screen fits from about 720px tall without a scrollbar. Only a shorter screen, or the extra car row on a
+  short one, still scrolls, and then the last keys can be scrolled out from under Save.
 
 ### Limits
 
@@ -93,3 +96,4 @@ Today that is slow and error-prone:
 - Keep: the category stays after saving; off by default; turns off when the date goes back.
 - Duplicate: the question appears for the same date, amount and category (also for a waiting entry); Cancel saves nothing, Save again saves.
 - A different date or amount saves without asking.
+- New has no scrollbar at 360×720, 412×780, 412×915 and 1280×720; on a very short screen the last keys can still be reached.
