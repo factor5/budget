@@ -63,7 +63,7 @@ test('a one-off expense is marked in the sheet', async ({ phone, budget }) => {
 - Start the sheet with data: `test.use({ budgetOptions: { expenses: [...] } })`, or call
   `budget.addExpense(...)` and then `phone.refreshCategories()` (what Settings → Refresh does).
 - Something happening elsewhere: `budget.deleteExpense(...)` (another phone or the sheet itself),
-  `google.failNextRequest(503)`, `google.revokeAllTokens()`, `phone.goOffline()`, `phone.laterBy(ms)`.
+  `google.failNextRequest(503)`, `google.stopAnswering()` (no answer at all), `google.revokeAllTokens()`, `phone.goOffline()`, `phone.laterBy(ms)`.
 - A second phone: `const other = await newPhone();`.
 - If the driver lacks a step you need, add it to `support/phone.js` rather than tapping buttons in the spec.
 
