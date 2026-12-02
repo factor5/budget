@@ -102,3 +102,27 @@ test('a lasting Google error does not make the app ask Google over and over', as
   await phone.page.waitForTimeout(2000);
   expect(google.apiCalls().length - before).toBeLessThan(5);
 });
+
+test('when the one-hour sign-in has run out, Month asks to sign in instead of loading forever', async ({ phone, budget }) => {
+  budget.setMonth(3, MARCH);
+  await phone.laterBy(61 * 60 * 1000);
+  await phone.goTo('month');
+  await expect(phone.screen()).toContainText('Tap "Sign in" at the top right.');
+  await expect(phone.screen()).not.toContainText('Loading…');
+  await phone.tapStatus();
+  await phone.waitUntilSynced();
+  await phone.goTo('month');
+  expect((await phone.monthSummary()).income).toBe(5407);
+});
+
+test('when Google doesn’t answer, Month stops loading, says so, and loads on Try again', async ({ phone, budget, google }) => {
+  budget.setMonth(3, MARCH);
+  google.stopAnswering();
+  await phone.goTo('month');
+  await expect(phone.screen()).toContainText('Loading…');
+  // Reads give up after 15 seconds on the phone's real timer.
+  await expect(phone.screen()).toContainText('No internet.', { timeout: 25000 });
+  google.answerAgain();
+  await phone.screen().getByRole('button', { name: 'Try again' }).click();
+  expect((await phone.monthSummary()).income).toBe(5407);
+});

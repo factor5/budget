@@ -23,6 +23,8 @@
     lists: 'Категории',
   };
 
+  const READ_TIMEOUT = 15000; // ms
+
   class NeedsSignIn extends Error { constructor() { super('needs-sign-in'); this.code = 'needs-sign-in'; } }
   class Offline extends Error { constructor() { super('offline'); this.code = 'offline'; } }
 
@@ -105,13 +107,19 @@
       if (!navigator.onLine) throw new Offline();
       if (!this.signedIn) throw new NeedsSignIn();
       let res;
+      // A read that gets no answer (Wi-Fi without internet, weak signal) gives up after a while instead of hanging.
+      // Writes are never cut short: one that did reach Google would then be sent a second time.
+      const ctl = method === 'GET' && window.AbortController ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), READ_TIMEOUT) : null;
       try {
         res = await fetch(url, {
           method,
           headers: Object.assign({ Authorization: 'Bearer ' + this.token.value }, body ? { 'Content-Type': 'application/json' } : {}),
           body: body ? JSON.stringify(body) : undefined,
+          signal: ctl ? ctl.signal : undefined,
         });
       } catch (e) { throw new Offline(); }
+      finally { clearTimeout(timer); }
       if (res.status === 401) { this.token = null; store.del('g.token'); throw new NeedsSignIn(); }
       if (!res.ok) {
         let msg = T('errorN', { n: res.status });

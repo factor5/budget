@@ -54,6 +54,10 @@ class FakeGoogle {
   failAllRequests(status, message) { this.alwaysFail = { status, message }; }
   stopFailing() { this.alwaysFail = null; this.failures = []; }
 
+  /** API calls get no answer at all (Wi-Fi without internet, weak signal) until answerAgain(). */
+  stopAnswering() { this.silent = true; this.unanswered = this.unanswered || []; }
+  answerAgain() { this.silent = false; for (const r of this.unanswered || []) r.abort('timedout').catch(() => {}); this.unanswered = []; }
+
   /** Runs fn just before the next write reaches the sheet: as if another phone was a moment faster. */
   beforeNextWrite(fn) { this.beforeWriteHooks.push(fn); }
 
@@ -99,6 +103,7 @@ class FakeGoogle {
     const headers = Object.assign({ 'Content-Type': 'application/json' }, CORS);
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     if (phone.offline) return route.abort('internetdisconnected');
+    if (this.silent) { this.unanswered.push(route); return undefined; }
     const url = new URL(req.url());
     this.requests.push({ method: req.method(), path: decodeURIComponent(url.pathname) + url.search, phone: phone.name });
     try {

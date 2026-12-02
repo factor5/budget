@@ -749,7 +749,9 @@
     wrap.append(nav);
     const d = S.monthData[S.month];
     if (!d) {
-      wrap.append(h('div', { class: 'empty' }, S.monthError || (navigator.onLine ? t('loading') : t('monthNeedsNet'))));
+      // Say at once what's missing: an expired sign-in can't load anything, so never leave it on Loading.
+      const waitingFor = !navigator.onLine ? t('monthNeedsNet') : !demo && !backend.signedIn ? t('tapSignIn') : t('loading');
+      wrap.append(h('div', { class: 'empty' }, S.monthError || waitingFor));
       // After a failure, wait for the person (or reconnecting / signing in) instead of asking Google again at once.
       if (S.monthError) wrap.append(h('button', { type: 'button', class: 'btn secondary', onclick: () => { S.monthError = null; renderMain(); } }, t('tryAgain')));
       else loadMonth();
