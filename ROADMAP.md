@@ -14,7 +14,6 @@ Ideas for the app, and what's already done. To add an idea, put it under **Ideas
 ### Seeing where the money goes
 
 - [ ] **Monthly limits per group.** A limit per group (for example Храна 400 €) in a new column in Категории. Месец shows "320 of 400 €", and saving warns when an entry pushes a group over its limit.
-- [ ] **Year view.** A tab with a bar per month, the year's average, and the same month last year. Last year comes from that year's file, picked once.
 - [ ] **Cost per car.** ML vs Тойота this year: fuel, repairs, insurance, and cost per month. The car is already saved with every car expense.
 
 ### Using it together
@@ -44,3 +43,4 @@ Ideas for the app, and what's already done. To add an idea, put it under **Ideas
 | 2026-11-28 | **Search** on Последни: find expenses by note or car across the whole year, live as you type, with count and total; month and category narrow it. Month and category filters now share one row, without the month arrows. Spec: [docs/specs/search.md](docs/specs/search.md). |
 | 2026-11-28 | **Catching up on old expenses.** The date sits under the amount with ‹ › to step a day, turns amber when it isn't today, is named in the Save button, and stays after saving until the New screen is unused for 10 minutes (or the app is reopened). Dates stay within the sheet's year. **Keep** holds the category for the next amount, and Save asks first when the same date, amount and category is already there. Spec: [docs/specs/catch-up-entry.md](docs/specs/catch-up-entry.md). |
 | 2026-12-02 | **Месец no longer stays on "Зареждане…".** When Google's one-hour sign-in has run out it says at once to tap Влез, and when Google doesn't answer (Wi-Fi without internet, weak signal) it gives up after 15 seconds with "Няма интернет." and **Опитай пак**. |
+| 2026-12-02 | **Year view.** The Месец tab is now **Отчет** ("Отчет 2026") with a **Месец \| Година** switch; months are picked from a menu instead of the arrows. Година shows a bar per month (regular, one-off on top), the average of finished months, and last year's same month as a mark, with the same months compared. Last year's file is set at Нова година от шаблона or picked in Настройки. Without internet Отчет shows the last numbers it loaded, with a note. Spec: [docs/specs/year-view.md](docs/specs/year-view.md). |

@@ -37,6 +37,21 @@
     });
   }
 
+  // Баланс!A4:O21: rows 5–11 the month statement, rows 14–20 spending by group; column B is January, O the average.
+  function parseBalance(rows) {
+    const num = (r, c) => { const v = rows[r] && rows[r][c]; return typeof v === 'number' ? v : 0; };
+    const groupRows = [];
+    for (let r = 10; r <= 16; r++) if (rows[r] && rows[r][0]) groupRows.push(r);
+    const months = [];
+    for (let c = 1; c <= 12; c++) {
+      months.push({
+        income: num(1, c), spend: num(2, c), oneOff: num(3, c), regular: num(4, c), left: num(5, c), invested: num(7, c),
+        groups: groupRows.map((r) => ({ name: String(rows[r][0]), amount: num(r, c), avg: num(r, 14) })),
+      });
+    }
+    return { months };
+  }
+
   /* ---------------- Google ---------------- */
   // Same date, amount, category, car, one-off and note: the same entry as far as anyone can tell.
   const sameEntry = (x, o) => x.date === o.date && Math.abs(x.amount - o.amount) < 0.005 && x.cat === o.cat && (x.car || '') === (o.car || '') && (x.note || '') === (o.note || '') && !!x.oneOff === !!o.oneOff;
@@ -46,6 +61,7 @@
       this.cfg = cfg || {};
       this.token = store.get('g.token', null);
       this.sheet = store.get('g.sheet', null);
+      this.lastYear = store.get('g.lastYear', null); // { id, name }: last year's file, for the year view
       this.consented = store.get('g.consented', false);
       this.tokenClient = null;
       this.scriptsReady = null;
@@ -99,8 +115,8 @@
       if (this.token && window.google && google.accounts && google.accounts.oauth2) {
         try { google.accounts.oauth2.revoke(this.token.value, () => {}); } catch (e) { /* ignore */ }
       }
-      this.token = null; this.sheet = null; this.consented = false;
-      store.del('g.token'); store.del('g.sheet'); store.del('g.consented');
+      this.token = null; this.sheet = null; this.consented = false; this.lastYear = null;
+      store.del('g.token'); store.del('g.sheet'); store.del('g.consented'); store.del('g.lastYear');
     }
 
     async api(method, url, body) {
@@ -129,11 +145,12 @@
       return res.status === 204 ? null : res.json();
     }
 
-    sheetsUrl(path) { return 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(this.sheet.id) + path; }
+    sheetsUrl(path, id) { return 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(id || this.sheet.id) + path; }
 
-    async getRanges(ranges) {
+    // id: another spreadsheet than the year's own (last year's file).
+    async getRanges(ranges, id) {
       const q = ranges.map((r) => 'ranges=' + encodeURIComponent(r)).join('&');
-      const j = await this.api('GET', this.sheetsUrl('/values:batchGet?' + q + '&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER'));
+      const j = await this.api('GET', this.sheetsUrl('/values:batchGet?' + q + '&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER', id));
       return j.valueRanges.map((v) => v.values || []);
     }
 
@@ -177,7 +194,27 @@
       await this.signIn();
       const tpl = await this.pickFile(T('pickTemplate'));
       const copy = await this.api('POST', 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(tpl.id) + '/copy', { name: 'budget ' + year });
-      return this.useFile({ id: copy.id, name: copy.name });
+      const old = this.sheet;
+      const sheet = await this.useFile({ id: copy.id, name: copy.name });
+      // The file written to until now becomes last year's, for the year view.
+      if (old && old.id) this.setLastYear({ id: old.id, name: old.name });
+      return sheet;
+    }
+
+    setLastYear(f) { this.lastYear = f; store.set('g.lastYear', f); }
+
+    // Last year's file for the year view: picked once, checked for the new Баланс layout.
+    async pickLastYear() {
+      await this.signIn();
+      const file = await this.pickFile(T('pickLastYear'));
+      if (this.sheet && file.id === this.sheet.id) throw new Error(T('lastYearIsThis'));
+      const meta = await this.api('GET', this.sheetsUrl('?fields=properties.title,sheets.properties.title', file.id));
+      if (!meta.sheets.some((x) => x.properties.title === L.balance)) throw new Error(T('lastYearWrong'));
+      const [labels] = await this.getRanges([L.balance + '!A5:A8'], file.id);
+      const want = ['приходи', 'разходи', 'еднократни', 'редовни'];
+      if (!want.every((w, i) => String((labels[i] || [])[0] || '').trim().toLowerCase() === w)) throw new Error(T('lastYearWrong'));
+      this.setLastYear({ id: file.id, name: meta.properties.title });
+      return this.lastYear;
     }
 
     async loadLists() {
@@ -219,18 +256,13 @@
       return out;
     }
 
-    async loadMonth(month) {
-      const [rows] = await this.getRanges([L.balance + '!A4:O21']);
-      const num = (r, c) => { const v = rows[r] && rows[r][c]; return typeof v === 'number' ? v : 0; };
-      const c = month; // column B is January (index 1)
-      const groups = [];
-      for (let r = 10; r <= 16; r++) {
-        if (rows[r] && rows[r][0]) groups.push({ name: String(rows[r][0]), amount: num(r, c), avg: num(r, 14) });
-      }
-      return {
-        income: num(1, c), spend: num(2, c), oneOff: num(3, c), regular: num(4, c), left: num(5, c), invested: num(7, c),
-        groups,
-      };
+    // The whole Баланс tab in one read: twelve month statements with spending by group.
+    async loadYear() { return parseBalance((await this.getRanges([L.balance + '!A4:O21']))[0]); }
+
+    // Last year's Баланс, or null when no last-year file is chosen.
+    async loadLastYear() {
+      if (!this.lastYear) return null;
+      return parseBalance((await this.getRanges([L.balance + '!A4:O21'], this.lastYear.id))[0]);
     }
 
     async nextRow(tab) {
@@ -341,8 +373,30 @@
       };
     }
     async loadEntries() { await this.wait(); return this.entries.map((e) => Object.assign({}, e)); }
-    async loadMonth(month) {
+    async loadYear() {
       await this.wait();
+      const months = [];
+      const cm = new Date().getMonth() + 1, prev = cm > 1 ? cm - 1 : 1;
+      // The sample entries cover only last month and this one; earlier months get made-up totals.
+      const made = [1580, 1720, 1690, 1800, 1610, 1950, 2100, 1700, 1640, 1720, 1660];
+      const share = [0.3, 0.25, 0.15, 0.1, 0.05, 0.08, 0.07];
+      for (let m = 1; m <= 12; m++) {
+        if (m < prev) {
+          const spend = made[m - 1], oneOff = m === 2 ? 420 : 0;
+          months.push({ income: 5407, spend, oneOff, regular: spend - oneOff, left: 5407 - spend, invested: 0,
+            groups: GROUPS.map((g, i) => ({ name: g, amount: Math.round(spend * share[i]), avg: Math.round(1700 * share[i]) })) });
+        } else months.push(this.demoMonth(m));
+      }
+      return { months };
+    }
+    // A made-up last year: steady months, a heavier summer and December.
+    async loadLastYear() {
+      await this.wait();
+      const base = [1650, 1500, 1900, 1650, 1750, 1800, 2300, 1950, 1600, 1700, 1850, 2400];
+      return { months: base.map((spend, i) => ({ income: 5200, spend, oneOff: i === 6 ? 500 : 0, regular: spend - (i === 6 ? 500 : 0), left: 5200 - spend, invested: 0, groups: [] })) };
+    }
+    get lastYear() { return { id: 'demo', name: T('demoLastYear') }; }
+    demoMonth(month) {
       const grp = Object.fromEntries(DEMO_CATS);
       const inMonth = (e) => Number(e.date.slice(5, 7)) === month;
       const months = new Set(this.entries.map((e) => Number(e.date.slice(5, 7))));
@@ -356,6 +410,7 @@
       }));
       return { income, spend, oneOff, regular: spend - oneOff, left: income - spend, invested: sum(this.invest.filter(inMonth)), groups };
     }
+    pickLastYear() { return Promise.reject(new Error(T('demoNoGoogle'))); }
     async append(kind, e) {
       await this.wait();
       if (!navigator.onLine) throw new Offline();

@@ -84,11 +84,11 @@
     return cap(wd) + ', ' + base + yr;
   };
   // In the Save button and messages: "today" / "Aug 12".
-  const dayShort = (iso) => {
-    if (iso === todayIso()) return t('todayLower');
+  const shortDate = (iso) => {
     const [, m, d] = iso.split('-').map(Number);
     return I.lang === 'en' ? MONTHS_SHORT[m - 1] + ' ' + d : d + ' ' + MONTHS_SHORT[m - 1];
   };
+  const dayShort = (iso) => (iso === todayIso() ? t('todayLower') : shortDate(iso));
   const parseAmount = (s) => Number(String(s).replace(/\s/g, '').replace(',', '.')) || 0;
   // Desktop browsers open the calendar only from the small icon; open it on any click.
   const openPicker = (el) => {
@@ -122,8 +122,13 @@
     queue: store.get(K('queue'), []),
     settings: Object.assign({ quick: true, modes: true, haptics: true }, store.get(K('settings'), {})),
     month: new Date().getMonth() + 1,
-    monthData: {},
-    monthError: null,
+    report: 'month', // Отчет: 'month' or 'year'
+    bal: store.get(K('cache.balance'), null), // last Баланс read: { sheetId, at, months }
+    balFresh: false,
+    prev: store.get(K('cache.lastYear'), null), // last year's Баланс: { id, at, months }
+    prevFailed: false,
+    reportError: null,
+    reportBlocked: null, // 'offline' | 'signin': why the last read couldn't happen
     busy: false,
     editing: null,
     confirmDelete: false,
@@ -185,9 +190,8 @@
     if (!navigator.onLine || !backend.signedIn) { renderSync(); return; }
     try {
       const [lists, entries] = await Promise.all([backend.loadLists(), backend.loadEntries()]);
-      S.lists = lists; S.entries = entries; S.monthData = {};
+      S.lists = lists; S.entries = entries; staleReport();
       store.set(K('cache.lists'), lists); store.set(K('cache.entries'), entries);
-      S.monthError = null;
       if (!(opts && opts.quiet)) render();
       else { renderSubtitle(); if (S.view === 'recent' && !S.editing) renderMain(); }
       await flush();
@@ -218,7 +222,7 @@
     flushing = false;
     store.set(K('cache.entries'), S.entries);
     if (sent) reloadEntries();
-    S.monthData = {};
+    staleReport();
     renderSync(); renderSubtitle();
     if (S.view === 'recent' || S.view === 'month') renderMain();
     return sent;
@@ -250,7 +254,7 @@
   function renderSubtitle() {
     const m = new Date().getMonth() + 1;
     const titles = { add: t(S.mode === 'income' ? 'titleIncome' : S.mode === 'invest' ? 'titleInvest' : 'titleExpense'), recent: t((S.recentMonth || S.recentCat || searchWords().length) ? 'titleEntries' : 'titleRecent'), month: '', settings: t('titleSettings') };
-    $('#title').textContent = S.view === 'month' ? cap(MONTHS[S.month - 1]) + ' ' + new Date().getFullYear() : titles[S.view];
+    $('#title').textContent = S.view === 'month' ? t('titleReport', { year: sheetYear() }) : titles[S.view];
     const sub = $('#subtitle');
     if ((S.view === 'add' || S.view === 'recent') && backend.hasSheet) sub.textContent = t('soFar', { month: cap(MONTHS[m - 1]), sum: money0(monthSpent(m)) });
     else if (S.view === 'settings' && backend.hasSheet) sub.textContent = backend.sheetName;
@@ -281,7 +285,7 @@
   function render() {
     document.querySelectorAll('.tab').forEach((tb) => {
       if (tb.dataset.view === S.view) tb.setAttribute('aria-current', 'page'); else tb.removeAttribute('aria-current');
-      const lbl = tb.querySelector('.tab-label'); if (lbl) lbl.textContent = t({ add: 'tabAdd', recent: 'tabRecent', month: 'tabMonth', settings: 'tabSettings' }[tb.dataset.view]);
+      const lbl = tb.querySelector('.tab-label'); if (lbl) lbl.textContent = t({ add: 'tabAdd', recent: 'tabRecent', month: 'tabReport', settings: 'tabSettings' }[tb.dataset.view]);
     });
     $('.tabs').setAttribute('aria-label', t('mainMenu')); document.title = t('appName');
     renderSubtitle(); renderSync(); renderMain();
@@ -324,7 +328,7 @@
       await backend.preload();
       const s = await backend.pickSheet();
       toast(t('connected', { name: s.name }));
-      S.monthData = {};
+      staleReport();
       await refresh();
       render();
     } catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
@@ -476,7 +480,7 @@
       return;
     }
     delete sentRows[op.id];
-    S.monthData = {};
+    staleReport();
     if (formEmpty()) {
       const e = op.entry;
       S.mode = op.kind; S.amount = String(e.amount).replace('.', ','); S.cat = e.cat; S.note = e.note || '';
@@ -723,7 +727,7 @@
     try {
       await backend.update(e.row, { date: e.date, amount: e.amount, cat: e.cat, car: e.car, oneOff: e.oneOff, note: e.note }, S.editingOrig);
       const i = S.entries.findIndex((x) => x.row === e.row); if (i >= 0) S.entries[i] = Object.assign({}, e);
-      store.set(K('cache.entries'), S.entries); S.monthData = {};
+      store.set(K('cache.entries'), S.entries); staleReport();
       closeSheet(); toast(t('changed')); render(); reloadEntries();
     } catch (err) { toast(err.code === 'offline' ? t('noInternet') : err.message, 4000); if (err.code === 'moved') { closeSheet(); reloadEntries(); } }
   }
@@ -734,29 +738,90 @@
     try {
       await backend.remove(row, S.editingOrig);
       S.entries = S.entries.filter((x) => x.row !== row).map((x) => (x.row > row ? Object.assign({}, x, { row: x.row - 1 }) : x));
-      store.set(K('cache.entries'), S.entries); S.monthData = {};
+      store.set(K('cache.entries'), S.entries); staleReport();
       closeSheet(); toast(t('deleted')); render(); reloadEntries();
     } catch (err) { toast(err.code === 'offline' ? t('noInternet') : err.message, 4000); if (err.code === 'moved') { closeSheet(); reloadEntries(); } }
   }
 
   /* ----- Месец ----- */
+  /* ----- Отчет: Месец | Година ----- */
+  // Both sides come from one read of the Баланс tab (and last year's). The last numbers read are kept on the
+  // phone and shown, with a note, when Google can't be reached.
+  const sheetKey = () => (demo ? 'demo' : backend.sheet && backend.sheet.id);
+  const balMonths = () => (S.bal && S.bal.sheetId === sheetKey() ? S.bal.months : null);
+  const prevMonths = () => { const ly = backend.lastYear; return ly && S.prev && S.prev.id === ly.id ? S.prev.months : null; };
+  // Something changed (an entry sent, another sheet, signed in): read again next time Отчет shows.
+  function staleReport() { S.balFresh = false; S.reportError = null; S.reportBlocked = null; }
+  // The sheet's year as the calendar sees it: which month is running, which are finished.
+  function reportYear() {
+    const y = sheetYear(), now = new Date(), cy = now.getFullYear(), cm = now.getMonth() + 1;
+    if (y < cy) return { y, lastMonth: 12, finished: 12, running: 0 };
+    if (y > cy) return { y, lastMonth: 1, finished: 0, running: 1 };
+    return { y, lastMonth: cm, finished: cm - 1, running: cm };
+  }
+  const clock = (ts) => { const d = new Date(ts); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  const keptWhen = (ts) => dayShort(isoOf(new Date(ts))) + ', ' + clock(ts);
+
+  let reportLoading = null;
+  function loadReport() {
+    if (reportLoading) return reportLoading;
+    if (!demo && !navigator.onLine) { S.reportBlocked = 'offline'; return null; }
+    if (!demo && !backend.signedIn) { S.reportBlocked = 'signin'; return null; }
+    const ly = backend.lastYear;
+    reportLoading = (async () => {
+      S.reportError = null;
+      const [cur, prev] = await Promise.allSettled([backend.loadYear(), ly ? backend.loadLastYear() : Promise.resolve(null)]);
+      if (cur.status === 'fulfilled') {
+        S.bal = { sheetId: sheetKey(), at: Date.now(), months: cur.value.months };
+        S.balFresh = true; S.reportBlocked = null; store.set(K('cache.balance'), S.bal);
+      } else {
+        const e = cur.reason || {};
+        if (e.code === 'offline') S.reportBlocked = 'offline';
+        else if (e.code === 'needs-sign-in') S.reportBlocked = 'signin';
+        else S.reportError = e.message || t('somethingWrong');
+        renderSync();
+      }
+      if (ly && prev.status === 'fulfilled' && prev.value) {
+        S.prev = { id: ly.id, at: Date.now(), months: prev.value.months }; S.prevFailed = false; store.set(K('cache.lastYear'), S.prev);
+      } else if (ly && prev.status === 'rejected') S.prevFailed = true;
+    })().finally(() => { reportLoading = null; if (S.view === 'month') renderMain(); });
+    return reportLoading;
+  }
+  // After a failure, wait for the person (or reconnecting / signing in) instead of asking Google again at once.
+  const retry = () => h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;padding:0 14px', onclick: () => { staleReport(); renderMain(); } }, t('tryAgain'));
+
   function viewMonth() {
     const wrap = h('div', { class: 'scroll' });
-    const nav = h('div', { class: 'month-nav', style: 'justify-content:space-between' },
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': t('prevMonth'), disabled: S.month <= 1 || null, onclick: () => { S.month--; S.monthError = null; render(); } }, svg(ICON.left)),
-      h('span', { class: 'small muted' }, S.month === new Date().getMonth() + 1 ? t('toDate') : t('wholeMonth')),
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': t('nextMonth'), disabled: S.month >= 12 || null, onclick: () => { S.month++; S.monthError = null; render(); } }, svg(ICON.right)));
-    wrap.append(nav);
-    const d = S.monthData[S.month];
-    if (!d) {
-      // Say at once what's missing: an expired sign-in can't load anything, so never leave it on Loading.
-      const waitingFor = !navigator.onLine ? t('monthNeedsNet') : !demo && !backend.signedIn ? t('tapSignIn') : t('loading');
-      wrap.append(h('div', { class: 'empty' }, S.monthError || waitingFor));
-      // After a failure, wait for the person (or reconnecting / signing in) instead of asking Google again at once.
-      if (S.monthError) wrap.append(h('button', { type: 'button', class: 'btn secondary', onclick: () => { S.monthError = null; renderMain(); } }, t('tryAgain')));
-      else loadMonth();
+    const ry = reportYear();
+    if (S.month > ry.lastMonth) S.month = ry.lastMonth;
+    const sw = (v, label) => h('button', { type: 'button', 'aria-pressed': String(S.report === v), onclick: () => { S.report = v; renderMain(); } }, label);
+    wrap.append(h('div', { class: 'seg two', role: 'group', 'aria-label': t('reportKind') }, sw('month', t('monthSide')), sw('year', t('yearSide'))));
+    if (S.report === 'month') {
+      const sel = h('select', { class: 'input', 'aria-label': t('month'), onchange: (ev) => { S.month = Number(ev.target.value); if (S.reportError) staleReport(); renderMain(); } },
+        Array.from({ length: ry.lastMonth }, (_, i) => i + 1).map((m) => h('option', { value: String(m), selected: S.month === m ? 'selected' : null }, cap(MONTHS[m - 1]))));
+      wrap.append(h('div', { class: 'month-pick' }, sel, h('span', { class: 'small muted' }, S.month === ry.running ? t('toDate') : t('wholeMonth'))));
+    }
+    if (!S.balFresh && !S.reportError && !S.reportBlocked) loadReport();
+    const months = balMonths();
+    if (!months) {
+      const msg = S.reportError || (S.reportBlocked === 'offline' ? t(S.report === 'year' ? 'yearNeedsNet' : 'monthNeedsNet')
+        : S.reportBlocked === 'signin' ? t('tapSignIn') : t('loading'));
+      wrap.append(h('div', { class: 'empty' }, msg));
+      if (S.reportError || S.reportBlocked) wrap.append(retry());
       return wrap;
     }
+    if (!S.balFresh && (S.reportError || S.reportBlocked)) {
+      const when = keptWhen(S.bal.at);
+      const msg = S.reportError ? S.reportError + ' ' + t('keptFrom', { when }) : t(S.reportBlocked === 'signin' ? 'keptSignIn' : 'keptOffline', { when });
+      wrap.append(h('div', { class: 'notice', role: 'note' }, h('div', { class: 'd' }, msg), S.reportError ? retry() : null));
+    }
+    if (S.report === 'year') viewYear(wrap, months, ry);
+    else viewMonthStatement(wrap, months[S.month - 1]);
+    wrap.append(h('p', { class: 'tiny muted', style: 'margin:0 4px' }, t('fromBalance')));
+    return wrap;
+  }
+
+  function viewMonthStatement(wrap, d) {
     // Month statement: income, minus spending (regular / one-off), what's left.
     const line = (label, v, cls, extra) => h('div', { class: 'st-row' + (extra ? ' ' + extra : '') }, h('span', null, label), h('span', { class: cls || '' }, v));
     const keptPct = d.income > 0 ? Math.round(d.left / d.income * 100) : null;
@@ -780,18 +845,58 @@
         h('div', { class: 'bar', role: 'img', 'aria-label': I.group(g.name) + ': ' + money0(g.amount) + ', ' + t('avg') + ' ' + money0(g.avg) },
           h('div', { class: 'fill' + (g.amount > g.avg ? ' over' : ''), style: 'width:' + Math.max(g.amount > 0 ? 1.5 : 0, g.amount / max * 100).toFixed(1) + '%' }),
           h('div', { class: 'mark', style: 'left:' + Math.min(99.5, g.avg / max * 100).toFixed(1) + '%' }))))));
-    wrap.append(h('p', { class: 'tiny muted', style: 'margin:0 4px' }, t('fromBalance')));
-    return wrap;
   }
-  let monthLoading = null;
-  async function loadMonth() {
-    const m = S.month;
-    if (monthLoading === m || !navigator.onLine || !backend.signedIn) return;
-    monthLoading = m; S.monthError = null;
-    try { S.monthData[m] = await backend.loadMonth(m); }
-    catch (e) { S.monthError = e.code === 'needs-sign-in' ? t('tapSignIn') : e.code === 'offline' ? t('noInternet') : e.message; renderSync(); }
-    monthLoading = null;
-    if (S.view === 'month' && S.month === m) renderMain();
+
+  // Година: a bar per month (regular, one-off on top), the average of finished months, last year's month as a mark.
+  function viewYear(wrap, months, ry) {
+    const prev = prevMonths();
+    const spend = (m) => months[m - 1].spend;
+    const sum = (arr, n) => arr.slice(0, n).reduce((a, x) => a + x.spend, 0);
+    const total = sum(months, ry.lastMonth);
+    const avg = ry.finished ? sum(months, ry.finished) / ry.finished : null;
+    const max = Math.max(1, ...months.slice(0, ry.lastMonth).map((x) => x.spend), ...(prev ? prev.map((x) => x.spend) : []), avg || 0) * 1.05;
+    const pct = (v) => (v / max * 100).toFixed(1);
+    const head = h('div', { class: 'y-head' }, h('h2', { text: t('spendYear', { year: ry.y }) }),
+      ry.running && ry.y === new Date().getFullYear() ? h('span', { class: 'small muted' }, t('upTo', { date: shortDate(todayIso()) })) : null);
+    let compare = null;
+    if (prev && ry.finished) {
+      const a = sum(months, ry.finished), b = sum(prev, ry.finished);
+      const p = b > 0 ? Math.round((a - b) / b * 100) : null;
+      compare = h('div', { class: 'small muted y-compare' }, t('lastYearSame', { sum: money0(b) }),
+        p == null ? null : h('span', null, ' · ', h('span', { class: p > 0 ? 'neg' : p < 0 ? 'pos' : '' }, (p > 0 ? '+' : p < 0 ? '−' : '') + Math.abs(p) + '%')));
+    }
+    const cols = [];
+    for (let m = 1; m <= 12; m++) {
+      const x = months[m - 1], pv = prev ? prev[m - 1].spend : null;
+      const bar = h('div', { class: 'y-bar' });
+      if (m <= ry.lastMonth) {
+        const one = Math.min(Math.max(0, x.oneOff), x.spend);
+        bar.append(h('div', { class: 'y-stack' + (m === ry.running ? ' running' : ''), style: 'height:' + pct(x.spend) + '%' },
+          one > 0 ? h('div', { class: 'y-one', style: 'height:' + (one / (x.spend || 1) * 100).toFixed(1) + '%' }) : null,
+          h('div', { class: 'y-reg' })));
+      }
+      if (pv != null) bar.append(h('div', { class: 'y-mark', style: 'bottom:' + pct(pv) + '%' }));
+      const initial = h('span', { class: 'y-ini', 'aria-hidden': 'true' }, MONTHS_SHORT[m - 1].charAt(0).toUpperCase());
+      if (m <= ry.lastMonth) {
+        const label = t('yearBar', { month: cap(MONTHS[m - 1]), sum: money0(x.spend), oneOff: money0(x.oneOff) })
+          + (pv != null ? ', ' + t('yearBarPrev', { year: ry.y - 1, sum: money0(pv) }) : '');
+        cols.push(h('button', { type: 'button', class: 'y-col', 'aria-label': label, onclick: () => { S.report = 'month'; S.month = m; renderMain(); window.scrollTo(0, 0); } }, bar, initial));
+      } else {
+        cols.push(h('div', { class: 'y-col', 'aria-hidden': 'true' }, bar, initial));
+      }
+    }
+    const plot = h('div', { class: 'y-plot' }, cols);
+    // The plot is 150px of bars above 20px of month initials (styles.css .y-plot).
+    if (avg != null) plot.append(h('div', { class: 'y-avg', style: 'bottom:' + (20 + avg / max * 150).toFixed(1) + 'px' },
+      h('span', null, t('avgShort', { sum: money0(avg) }))));
+    const sw = (cls, label) => h('span', null, h('i', { class: cls, 'aria-hidden': 'true' }), label);
+    const legend = h('div', { class: 'y-legend tiny muted' }, sw('k-reg', t('regular')), sw('k-one', t('oneOffs')),
+      prev ? sw('k-mark', String(ry.y - 1)) : null, avg != null ? sw('k-avg', t('avgFinished')) : null);
+    let foot = null;
+    if (!backend.lastYear) foot = h('p', { class: 'tiny muted', style: 'margin:0' }, t('noLastYear'));
+    else if (!prev && S.prevFailed) foot = h('p', { class: 'tiny muted', style: 'margin:0' }, t('lastYearFailed'));
+    wrap.append(h('section', { class: 'card year', 'aria-label': t('yearSummary') }, head,
+      h('div', { class: 'y-total' }, money0(total)), compare, plot, legend, foot));
   }
 
   /* ----- Настройки ----- */
@@ -825,6 +930,13 @@
         catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
       } }, t('newYear')));
       sheetCard.append(h('p', { class: 'tiny muted', style: 'margin:0' }, t('newYearHint', { year: backend.sheetName.includes(String(year)) ? year + 1 : year })));
+      // Last year's file, for the comparison on Отчет → Година.
+      sheetCard.append(h('div', { class: 'small', style: 'margin-top:6px' }, backend.lastYear ? t('lastYearIs', { name: backend.lastYear.name }) : t('lastYearNone')));
+      sheetCard.append(h('button', { type: 'button', class: 'btn secondary', onclick: async () => {
+        if (!navigator.onLine) { toast(t('noInternet')); return; }
+        try { await backend.preload(); const f = await backend.pickLastYear(); toast(t('lastYearSet', { name: f.name })); staleReport(); renderMain(); }
+        catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
+      } }, t('pickLastYearBtn')));
     } else {
       sheetCard.append(h('a', { class: 'btn secondary', href: './', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none' }, t('exitDemo')));
     }
@@ -867,10 +979,10 @@
   /* ---------- wiring ---------- */
   document.querySelectorAll('.tab').forEach((tb) => tb.addEventListener('click', () => {
     S.view = tb.dataset.view;
-    if (S.view === 'month') S.monthError = null;
+    if (S.view === 'month') staleReport();
     closeSheet(); render(); window.scrollTo(0, 0);
   }));
-  window.addEventListener('online', () => { renderSync(); flush(); S.monthError = null; if (S.view === 'month') renderMain(); });
+  window.addEventListener('online', () => { renderSync(); flush(); staleReport(); if (S.view === 'month') renderMain(); });
   window.addEventListener('offline', renderSync);
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvent = e; if (S.view === 'settings') renderMain(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkKeptDate(); renderSync(); refresh({ quiet: true }); } });

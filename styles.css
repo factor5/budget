@@ -257,7 +257,35 @@ main { flex: 1; display: flex; flex-direction: column; }
 .bar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--accent); }
 .bar .fill.over { background: var(--warn-strong); }
 .bar .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
-.month-nav { display: flex; align-items: center; gap: 4px; }
+.seg.two { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.month-pick { display: flex; align-items: center; gap: 12px; }
+.month-pick select { flex: 1; min-width: 0; }
+.notice[role="note"] .d { font-size: 14px; }
+
+/* Отчет → Година */
+.year { gap: 6px; }
+.y-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.y-total { font-size: 28px; font-weight: 700; letter-spacing: -.3px; font-variant-numeric: tabular-nums; }
+.y-compare .neg { color: var(--neg); } .y-compare .pos { color: var(--accent-text); }
+/* 150px of bars over 20px of month initials; app.js places the average line with the same numbers. */
+.y-plot { position: relative; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; margin-top: 18px; }
+.y-col { display: flex; flex-direction: column; align-items: stretch; padding: 0; border: 0; background: transparent; color: inherit; min-width: 0; }
+.y-bar { position: relative; height: 150px; border-bottom: 1px solid var(--line); }
+.y-stack { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; border-radius: 4px 4px 0 0; overflow: hidden; }
+.y-stack .y-reg { flex: 1; background: var(--accent); }
+.y-stack .y-one { flex: none; background: var(--warn-strong); }
+.y-stack.running { opacity: .45; }
+.y-mark { position: absolute; left: -2px; right: -2px; height: 2px; margin-bottom: -1px; background: var(--ink); border-radius: 1px; }
+.y-ini { height: 20px; line-height: 20px; text-align: center; font-size: 11px; color: var(--muted); }
+button.y-col:active .y-stack { filter: brightness(1.15); }
+.y-avg { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--muted); pointer-events: none; }
+.y-avg span { position: absolute; right: 0; bottom: 2px; font-size: 11px; color: var(--muted); background: var(--card); padding: 0 3px; border-radius: 4px; }
+.y-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
+.y-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.y-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.y-legend .k-reg { background: var(--accent); } .y-legend .k-one { background: var(--warn-strong); }
+.y-legend .k-mark { height: 2px; background: var(--ink); }
+.y-legend .k-avg { display: none; }
 .icon-btn { width: 44px; height: 44px; border-radius: 12px; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
 .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 

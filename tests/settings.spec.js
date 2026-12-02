@@ -36,7 +36,7 @@ test.describe('language', () => {
   test('the app starts in Bulgarian', async ({ newPhone }) => {
     const phone = await newPhone({ english: false, connect: false });
     expect(await phone.title()).toBe('Нов разход');
-    expect((await phone.page.getByRole('navigation').getByRole('button').allTextContents()).map((s) => s.trim())).toEqual(['Нов', 'Последни', 'Месец', 'Настройки']);
+    expect((await phone.page.getByRole('navigation').getByRole('button').allTextContents()).map((s) => s.trim())).toEqual(['Нов', 'Последни', 'Отчет', 'Настройки']);
   });
 
   test('Bulgarian shows amounts like the sheet does: 1 334,50', async ({ newPhone, budget }) => {

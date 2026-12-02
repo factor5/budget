@@ -80,7 +80,7 @@ Done. Add an expense: type the amount, tap a category, tap **Запиши**.
 | Приход (income) | new row in **Приходи**: Дата, Сума, Източник, Бележка |
 | Вноска (investment deposit) | new row in **Инвестиции**: Дата, Сума, Тип, Бележка |
 | Category buttons and lists | read from **Категории** (categories, cars, income sources, investment types) |
-| Месец screen | read from **Баланс** |
+| Отчет screen (Месец and Година) | read from **Баланс**; Година also reads last year's Баланс |
 | Последни screen: edit / delete | changes or deletes that row in **Записи** |
 
 Change a category, car or income source in the **Категории** tab, then tap **Настройки → Обнови**. The app follows the sheet.
@@ -93,7 +93,8 @@ On 1 January: **Настройки → Нова година от шаблона
 
 - **Signing in again.** Google's sign-in lasts an hour. After that, the next save opens a short Google window that closes by itself. If the "Влез" button shows at the top right, tap it.
 - **Entering old expenses.** Under the amount, tap the date (or ‹ ›) to pick the day. It turns amber and stays for the next entries until you leave the Нов screen alone for 10 minutes. **Задръж** next to Категория keeps the category too, so you only type amounts. If the same amount and category is already on that day, the app asks before saving it again.
-- **Offline.** Entries saved without internet show as waiting (top right and on **Последни**). They are sent automatically when the phone is back online, or when you tap the waiting badge.
+- **Отчет.** **Месец** shows one month's statement; pick the month in the menu. **Година** shows a bar per month (one-off spending in amber on top), the average of finished months, and last year's same month as a line on each bar. Tap a bar to open that month. Last year's file is set by itself at **Нова година от шаблона**, or pick it in **Настройки → Избери файл за миналата година**.
+- **Offline.** Отчет shows the last numbers it loaded, with a note saying from when, and updates when the phone is back online. Entries saved without internet show as waiting (top right and on **Последни**). They are sent automatically when the phone is back online, or when you tap the waiting badge.
 - **Sign-in stops working after 7 days?** Apps in Google's "Testing" mode can ask you to sign in again weekly. To avoid it: **OAuth consent screen → Publish app**. Because the app only asks for access to files you pick, Google doesn't require a review.
 - **Language.** **Настройки → Език** switches the app between Bulgarian and English. Category names stay as they are in the sheet.
 - **Changing the app later.** On a new branch from the latest `main`, edit the files, run `node tools/bump.js` (it raises the app version in `sw.js`), run `tools/check.sh`, and open a pull request. `main` is linear and merges by rebase only. The phone picks up the new version the next time the app opens with internet.
