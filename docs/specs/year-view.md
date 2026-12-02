@@ -13,8 +13,12 @@ A year view puts all months on one chart, with the year's average and the same m
 ### The tab becomes Отчет
 
 - The **Месец** tab in the bottom bar is renamed **Отчет** (EN **Report**). Same icon, same place. Still four tabs.
-- At the top of Отчет a two-way switch: **Месец | Година** (EN **Month | Year**).
-  - **Месец** is today's screen, unchanged (statement, Разходи по групи, month arrows).
+- The screen's heading is **Отчет 2026** (EN **Report 2026**): the sheet's year. The month is no longer in the heading.
+- Under it a two-way switch: **Месец | Година** (EN **Month | Year**).
+  - **Месец**: the statement and Разходи по групи, unchanged. The ‹ › month arrows go away.
+    Instead, a **month menu** (a dropdown like the one on Последни) shows the month name (**Декември**), listing
+    January to the current month (all twelve for a finished year). Beside it, **до днес** for the current month or
+    **целия месец** for a finished one, as now.
   - **Година** is the new chart below.
 - Отчет opens on Месец when the app is opened. Within a session it stays on whichever side was last chosen.
 
@@ -78,9 +82,16 @@ A card for the sheet's year (the year of the file being written to):
 
 ## Offline and other phones
 
-- Година needs internet, like Месец: offline it shows **Годината се зарежда с интернет.**
-  (EN *The year loads when you're online.*). It does not use the waiting queue (it writes nothing).
-- Signed out: the same "tap Влез" message as Месец.
+- **The phone keeps the last Баланс it read** (this year's months, and last year's) and Отчет shows it when Google
+  can't be reached: no internet, a connection that doesn't answer, or the sign-in has run out. Above the numbers an
+  amber note: **Няма интернет. Показвам данните от днес, 9:42.** (EN *No internet. Showing the numbers from today, 9:42.*),
+  or **Влез, за да обновиш. Показвам данните от 1 дек, 18:05.** (*Sign in to refresh. Showing the numbers from Dec 1, 18:05.*)
+  when only the sign-in is missing. Both Месец and Година use it.
+- It refreshes by itself when the phone is back online or signed in, and every time Отчет is opened online.
+- Only if nothing was ever loaded on this phone: a clear message (**Годината се зарежда с интернет.** / *The year
+  loads when you're online.*, or the "tap Влез" message) with **Опитай пак**. Never an endless Зареждане.
+- Changing the sheet (or a new year) drops the kept numbers of the old file.
+- Отчет writes nothing, so it has nothing to do with the waiting queue.
 - Entries waiting on the phone are not in Баланс yet, so they aren't in the chart until sent (same as Месец).
 - Last year's file is chosen per phone; other phones are unaffected.
 
@@ -104,7 +115,10 @@ file buttons are.
 | bar label | {month}: {sum}, еднократни {oneOff}, {year}: {prev} | {month}: {sum}, one-off {oneOff}, {year}: {prev} |
 | no last year | За сравнение с миналата година избери файла ѝ в Настройки. | To compare with last year, pick its file in Settings. |
 | last year failed | Миналата година не можа да се зареди. | Couldn't load last year. |
-| offline | Годината се зарежда с интернет. | The year loads when you're online. |
+| heading | Отчет {year} | Report {year} |
+| kept, offline | Няма интернет. Показвам данните от {when}. | No internet. Showing the numbers from {when}. |
+| kept, signed out | Влез, за да обновиш. Показвам данните от {when}. | Sign in to refresh. Showing the numbers from {when}. |
+| nothing kept | Годината се зарежда с интернет. | The year loads when you're online. |
 | settings | Миналата година: {name} / не е избрана | Last year: {name} / not chosen |
 | settings button | Избери файл за миналата година | Choose last year's file |
 | wrong format | Файлът не е в новия формат. | That file isn't in the new format. |
@@ -125,7 +139,10 @@ New `tests/year-view.spec.js`, plus updates where specs name the Месец tab:
 - New year from the template sets the old file as last year.
 - Picking a file without the new Баланс layout, or this year's own file, is refused.
 - Last year's file failing to load: chart still shows, with the message.
-- Offline and signed-out messages; demo shows the chart with sample last year.
+- Month menu: lists January to the current month, picking one shows it; no arrows; heading Отчет 2026.
+- Offline / signed out after loading once: Месец and Година show the kept numbers with the note, and refresh when back.
+- Offline with nothing kept: the message and Опитай пак, never Зареждане.
+- Demo shows the chart with sample last year.
 
 The fake Google needs a second spreadsheet for last year (`support/fake-google/`, `support/budget.js`).
 
@@ -138,13 +155,14 @@ The fake Google needs a second spreadsheet for last year (`support/fake-google/`
 
 ## Changes
 
-One pull request after this spec.
+One pull request after this spec. A separate bug fix comes first: Месец no longer stays on Зареждане forever when
+the app opens offline after the sign-in has run out, or when Google doesn't answer.
 
 | File | Change |
 |---|---|
 | `index.html` | Tab label Отчет. |
-| `app.js` | Месец \| Година switch, Година chart, tap to month, last-year row in Настройки. |
-| `backend.js` | `loadYear()` for this and last year's Баланс, last-year file stored and checked, set at new year; demo data. |
+| `app.js` | Heading Отчет {year}, Месец \| Година switch, month menu, Година chart, tap to month, kept numbers with the offline note, last-year row in Настройки. |
+| `backend.js` | `loadYear()` for this and last year's Баланс, last-year file stored and checked, set at new year; last Баланс kept on the phone; demo data. |
 | `styles.css` | Year chart. |
 | `i18n.js` | Texts above, bg and en. |
 | `README.md`, `ROADMAP.md` | Отчет / Година in the user text; item moved to Done. |
