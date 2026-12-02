@@ -14,6 +14,7 @@ npx playwright test -g "one-off"     # only tests whose name contains "one-off"
 npm run test:headed                  # watch them run in a visible browser
 ```
 
+`tools/check.sh` runs the browser-free repository checks first and then these tests; that is what CI runs.
 They also run on GitHub on every push (`.github/workflows/tests.yml`). When one fails there,
 the run's **playwright-report** download has a trace: open it with `npx playwright show-trace <trace.zip>`
 to step through what the browser showed.
@@ -65,6 +66,17 @@ test('a one-off expense is marked in the sheet', async ({ phone, budget }) => {
   `google.failNextRequest(503)`, `google.revokeAllTokens()`, `phone.goOffline()`, `phone.laterBy(ms)`.
 - A second phone: `const other = await newPhone();`.
 - If the driver lacks a step you need, add it to `support/phone.js` rather than tapping buttons in the spec.
+
+## Determinism
+
+A test gives the same result on a fast laptop and a slow CI machine, every time.
+
+- **No fixed waits.** `page.waitForTimeout(…)` passes on a fast machine and fails on a slow one. Wait for
+  what you expect instead: `await expect(locator).toBeVisible()`, `await expect.poll(() => budget.expenses().length).toBe(1)`.
+  `tools/checks/waits.js` lets the count of fixed waits only go down; when you remove some, lower its `BASELINE`.
+- **Time comes from the fixed clock.** Move it with `phone.laterBy(ms)`, never by waiting.
+- **No `test.only`, `test.skip` or `test.fixme`** (`tools/checks/repo.js`). A known bug uses `test.fail()`, below.
+- Versions are pinned: `@playwright/test` exactly in `package.json` and `package-lock.json`, Node in `.nvmrc`.
 
 ## Known issues
 

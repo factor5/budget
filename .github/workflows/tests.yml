@@ -4,7 +4,30 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # Branch conventions (CLAUDE.md): version bump for served changes, linear history, commit subjects.
+  # Checks out the PR head itself (not GitHub's merge commit) with full history, so BASE..HEAD is exactly the PR.
+  conventions:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Version bump for served changes
+        run: node tools/checks/bump.js ${{ github.event.pull_request.base.sha }}
+      - name: Commit history and subjects
+        run: node tools/checks/commits.js ${{ github.event.pull_request.base.sha }}
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -12,11 +35,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm test
+      - name: Repository checks, then every behaviour test (the same script agents and people run)
+        run: tools/check.sh
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
