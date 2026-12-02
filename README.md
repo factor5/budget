@@ -96,7 +96,8 @@ On 1 January: **Настройки → Нова година от шаблона
 - **Offline.** Entries saved without internet show as waiting (top right and on **Последни**). They are sent automatically when the phone is back online, or when you tap the waiting badge.
 - **Sign-in stops working after 7 days?** Apps in Google's "Testing" mode can ask you to sign in again weekly. To avoid it: **OAuth consent screen → Publish app**. Because the app only asks for access to files you pick, Google doesn't require a review.
 - **Language.** **Настройки → Език** switches the app between Bulgarian and English. Category names stay as they are in the sheet.
-- **Changing the app later.** Edit the files on GitHub; the phone picks up the new version the next time the app opens with internet.
+- **Changing the app later.** On a new branch from the latest `main`, edit the files, run `node tools/bump.js` (it raises the app version in `sw.js`), run `tools/check.sh`, and open a pull request. `main` is linear and merges by rebase only. The phone picks up the new version the next time the app opens with internet.
+- **Working with AI agents.** The rules are in [`CLAUDE.md`](CLAUDE.md) (also `AGENTS.md`), enforced by the hooks in `.claude/settings.json` and by the checks in `tools/`, which CI runs too.
 - **Removing access.** https://myaccount.google.com/permissions → Разходи → **Remove access**.
 
 ## Ideas and progress
@@ -113,9 +114,11 @@ Planned features and what's already done are in [ROADMAP.md](ROADMAP.md). Agreed
 | `manifest.webmanifest`, `sw.js`, `icons/` | what makes it installable and work offline |
 | `theme.js`, `i18n.js` | light/dark theme, and the Bulgarian and English texts |
 | `tests/`, `package.json`, `playwright.config.js` | automated tests, for when you change the app (not needed on the phone) |
+| `tools/` | `check.sh` (every check and test), `bump.js` (raise the app version) |
+| `CLAUDE.md`, `AGENTS.md`, `.claude/` | rules, hooks and skills for AI agents |
 
 ## Tests
 
-To check everything still works after changing the app, run `npm install` once and then `npm test`.
+To check everything still works after changing the app, run `npm install` once and then `tools/check.sh` (`npm test` runs only the behaviour tests).
 The tests use the real app with a fake Google, so they need no account. They also run on GitHub on every push.
 See [tests/README.md](tests/README.md).
