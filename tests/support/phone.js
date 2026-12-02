@@ -5,7 +5,7 @@
 
 const { expect } = require('@playwright/test');
 
-const TABS = { new: /^(New|Нов)$/, recent: /^(Recent|Последни)$/, month: /^(Month|Месец)$/, settings: /^(Settings|Настройки)$/ };
+const TABS = { new: /^(New|Нов)$/, recent: /^(Recent|Последни)$/, month: /^(Report|Отчет)$/, settings: /^(Settings|Настройки)$/ };
 
 /** "1,234.50 €", "−3,000 €", "+5,407 €" → number */
 function parseMoney(text) {
@@ -396,10 +396,50 @@ class Phone {
   }
 
   async monthPeriod() { return (await this.screen().getByText(/^(to date|whole month)$/).textContent()).trim(); }
-  async previousMonth() { await this.screen().getByRole('button', { name: 'Previous month' }).click(); }
-  async nextMonth() { await this.screen().getByRole('button', { name: 'Next month' }).click(); }
+  monthMenu() { return this.screen().getByRole('combobox', { name: 'Month' }); }
+  async pickMonth(name) { await this.monthMenu().selectOption({ label: name }); }
+  async monthChoices() { return (await this.monthMenu().locator('option').allTextContents()).map((s) => s.trim()); }
+  async shownMonth() { return this.monthMenu().evaluate((s) => s.options[s.selectedIndex].text); }
+
+  /* ---------- Report → Year ---------- */
+
+  /** Report's Month | Year switch. */
+  async showReport(side) { await this.screen().getByRole('group', { name: 'Report type' }).getByRole('button', { name: side }).click(); }
+
+  /** The year card as text and numbers. bars: one per month so far, from their labels. */
+  async yearSummary() {
+    const card = this.screen().getByRole('region', { name: 'Spending this year' });
+    await expect(card).toBeVisible();
+    const lines = (await card.innerText()).split('\n').map((s) => s.trim()).filter(Boolean);
+    const bars = [];
+    for (const b of await card.getByRole('button').all()) {
+      const label = await b.getAttribute('aria-label'); // "March: 1,720 €, one-off 0 €, 2025: 1,900 €"
+      const m = /^(\w+): (.*?€), one-off (.*?€)(?:, (\d{4}): (.*€))?$/.exec(label);
+      bars.push(Object.assign({ month: m[1], spending: parseMoney(m[2]), oneOff: parseMoney(m[3]) }, m[4] ? { lastYear: parseMoney(m[5]) } : {}));
+    }
+    const avg = lines.find((l) => /^avg /.test(l));
+    return {
+      heading: lines[0], upTo: lines[1] && /^to /.test(lines[1]) ? lines[1] : '',
+      total: parseMoney(lines.find((l) => /^[\d,.]+ €$/.test(l))),
+      compare: lines.filter((l) => /^Last year, same months/.test(l) || /^·|^[+−]?\d+%$/.test(l)).join(' ').replace(/\s+·\s+/g, ' · '),
+      average: avg ? parseMoney(avg.slice(4)) : null,
+      bars,
+      text: lines.join('\n'),
+    };
+  }
+  async tapYearBar(month) { await this.screen().getByRole('button', { name: new RegExp('^' + month + ':') }).click(); }
+
+  /** The note above Report when it shows numbers kept on the phone. */
+  reportNote() { return this.screen().getByRole('note'); }
 
   /* ---------- Settings ---------- */
+
+  /** Settings → Choose last year's file, then pick it in Google's file picker. */
+  async chooseLastYear(fileTitle) {
+    await this.goTo('settings');
+    await this.screen().getByRole('button', { name: "Choose last year's file" }).click();
+    await this.pickInGooglePicker(fileTitle);
+  }
 
   async refreshCategories() {
     await this.goTo('settings');

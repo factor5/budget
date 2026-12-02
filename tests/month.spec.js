@@ -1,4 +1,4 @@
-// The Month screen: the month's statement and spending by group, as the Баланс tab works them out.
+// Report → Month: the month's statement and spending by group, as the Баланс tab works them out.
 const { test, expect } = require('./support/fixtures');
 
 const MARCH = {
@@ -9,7 +9,8 @@ const MARCH = {
 test('shows this month’s statement from the Баланс tab', async ({ phone, budget }) => {
   budget.setMonth(3, MARCH);
   await phone.goTo('month');
-  expect(await phone.title()).toBe('March 2026');
+  expect(await phone.title()).toBe('Report 2026');
+  expect(await phone.shownMonth()).toBe('March');
   expect(await phone.monthPeriod()).toBe('to date');
   expect(await phone.monthSummary()).toEqual({
     income: 5407, spending: 3460, regular: 2040, oneOff: 1420, left: 1947,
@@ -22,19 +23,20 @@ test('shows this month’s statement from the Баланс tab', async ({ phone,
   });
 });
 
-test('earlier months show the whole month, and the arrows stop at January and December', async ({ phone, budget }) => {
+test('the month menu lists January to this month; earlier months show the whole month', async ({ phone, budget, google }) => {
   budget.setMonth(1, { income: 4000, spending: 3000 }).setMonth(2, { income: 5000, spending: 4500 }).setMonth(3, MARCH);
   await phone.goTo('month');
-  await phone.previousMonth();
-  expect(await phone.title()).toBe('February 2026');
+  expect(await phone.monthChoices()).toEqual(['January', 'February', 'March']);
+  await expect(phone.screen().getByRole('button', { name: /^(Previous|Next) month$/ })).toHaveCount(0); // no arrows
+  const reads = google.apiCalls('values:batchGet').length;
+  await phone.pickMonth('February');
+  expect(await phone.title()).toBe('Report 2026');
   expect(await phone.monthPeriod()).toBe('whole month');
   expect(await phone.monthSummary()).toMatchObject({ income: 5000, spending: 4500, left: 500 });
-  await phone.previousMonth();
+  await phone.pickMonth('January');
   expect(await phone.monthSummary()).toMatchObject({ income: 4000, left: 1000 });
-  await expect(phone.screen().getByRole('button', { name: 'Previous month' })).toBeDisabled();
-  for (let i = 0; i < 11; i++) await phone.nextMonth();
-  expect(await phone.title()).toBe('December 2026');
-  await expect(phone.screen().getByRole('button', { name: 'Next month' })).toBeDisabled();
+  // The whole year comes in one read: changing month asks Google nothing.
+  expect(google.apiCalls('values:batchGet').length).toBe(reads);
 });
 
 test('a month that spent more than it earned shows a negative balance', async ({ phone, budget }) => {
@@ -57,7 +59,8 @@ test('after saving an entry the month is read again', async ({ phone, budget }) 
   budget.setMonth(3, { ...MARCH, spending: 3500 });
   await phone.addExpense({ amount: 40, category: 'храна' });
   await phone.goTo('month');
-  expect((await phone.monthSummary()).spending).toBe(3500);
+  // The kept numbers show at once and are replaced when the new read arrives.
+  await expect.poll(async () => (await phone.monthSummary()).spending).toBe(3500);
 });
 
 test('the month needs internet the first time', async ({ phone, budget }) => {
@@ -90,7 +93,7 @@ test('after an error, going to another month tries again', async ({ phone, googl
   google.failNextRequest(500, 'Internal error encountered.');
   await phone.goTo('month');
   await expect(phone.screen()).toContainText('Internal error encountered.');
-  await phone.previousMonth();
+  await phone.pickMonth('February');
   expect((await phone.monthSummary()).income).toBe(5000);
 });
 
@@ -121,7 +124,7 @@ test('when Google doesn’t answer, Month stops loading, says so, and loads on T
   await phone.goTo('month');
   await expect(phone.screen()).toContainText('Loading…');
   // Reads give up after 15 seconds on the phone's real timer.
-  await expect(phone.screen()).toContainText('No internet.', { timeout: 25000 });
+  await expect(phone.screen()).toContainText('The month needs internet to load.', { timeout: 25000 });
   google.answerAgain();
   await phone.screen().getByRole('button', { name: 'Try again' }).click();
   expect((await phone.monthSummary()).income).toBe(5407);
