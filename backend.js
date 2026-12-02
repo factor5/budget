@@ -211,8 +211,9 @@
       const meta = await this.api('GET', this.sheetsUrl('?fields=properties.title,sheets.properties.title', file.id));
       if (!meta.sheets.some((x) => x.properties.title === L.balance)) throw new Error(T('lastYearWrong'));
       const [labels] = await this.getRanges([L.balance + '!A5:A8'], file.id);
-      const want = ['приходи', 'разходи', 'еднократни', 'редовни'];
-      if (!want.every((w, i) => String((labels[i] || [])[0] || '').trim().toLowerCase() === w)) throw new Error(T('lastYearWrong'));
+      // The real labels are Приходи, Разходи, "в т.ч. еднократни", "Регулярни разходи": match the key word in each.
+      const want = [/^приходи/, /^разходи/, /еднократни/, /регулярни|редовни/];
+      if (!want.every((w, i) => w.test(String((labels[i] || [])[0] || '').trim().toLowerCase()))) throw new Error(T('lastYearWrong'));
       this.setLastYear({ id: file.id, name: meta.properties.title });
       return this.lastYear;
     }

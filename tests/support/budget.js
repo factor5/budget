@@ -143,8 +143,10 @@ function createBudget(google, title, opts = {}) {
   const invest = s.addTab(TABS.invest);
   ['Дата', 'Сума', 'Тип', 'Бележка'].forEach((h, c) => invest.set(0, c, h));
   const balance = s.addTab(TABS.balance);
-  balance.set(3, 0, 'Баланс'); balance.set(4, 0, 'Приходи'); balance.set(5, 0, 'Разходи'); balance.set(6, 0, 'еднократни');
-  balance.set(7, 0, 'редовни'); balance.set(8, 0, 'Остават'); balance.set(10, 0, 'Инвестирани');
+  // Column A as in the author's real Баланс tab (rows 5–11).
+  balance.set(4, 0, 'Приходи'); balance.set(5, 0, 'Разходи'); balance.set(6, 0, 'в т.ч. еднократни');
+  balance.set(7, 0, 'Регулярни разходи'); balance.set(8, 0, 'Остават (приходи − разходи)');
+  balance.set(9, 0, 'Задържан дял от приходите'); balance.set(10, 0, 'Вложено в инвестиции');
   (opts.extraTabs || []).forEach((t) => s.addTab(t));
   (opts.withoutTabs || []).forEach((t) => { s.tabs = s.tabs.filter((x) => x.title !== t); });
 
