@@ -34,7 +34,7 @@ to step through what the browser showed.
 | `offline.spec.js` | saving without internet, the waiting queue, sending later |
 | `multiple-phones.spec.js` | two phones on one sheet: no overwrites, edits land on the right row |
 | `settings.spec.js` | refreshing lists, language, theme, change sheet, new year, sign out, install |
-| `sign-in.spec.js` | the one-hour Google sign-in, withdrawn access, Google errors |
+| `sign-in.spec.js` | the one-hour Google sign-in and renewing it on the first tap, withdrawn access, Google errors |
 | `demo.spec.js` | `?demo=1` |
 
 The specs never touch the app's code or the sheet's cells directly. They go through three helpers

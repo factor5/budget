@@ -985,7 +985,22 @@
   window.addEventListener('online', () => { renderSync(); flush(); staleReport(); if (S.view === 'month') renderMain(); });
   window.addEventListener('offline', renderSync);
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvent = e; if (S.view === 'settings') renderMain(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkKeptDate(); renderSync(); refresh({ quiet: true }); } });
+  document.addEventListener('visibilitychange', () => {
+    // Google's window hides the app while it's open: coming back from it isn't a return.
+    if (document.hidden) { if (backend.signingIn) renew.hiddenBySignIn = true; return; }
+    if (renew.hiddenBySignIn) renew.hiddenBySignIn = false; else renew.tried = false;
+    checkKeptDate(); renderSync(); refresh({ quiet: true });
+  });
+  // Renew Google's hour on the first tap after opening or coming back, when under 10 minutes are left
+  // (docs/specs/renew-sign-in.md). The tap still does its own job; one try per return; offline taps wait.
+  const renew = { tried: false, hiddenBySignIn: false };
+  document.addEventListener('click', () => {
+    if (renew.tried || demo || !backend.configured || !backend.hasSheet || !backend.consented) return;
+    if (!navigator.onLine) return;
+    renew.tried = true;
+    if (!backend.renewDue) return;
+    backend.signIn({ renew: true }).then(() => { renderSync(); flush(); refresh({ quiet: true }); if (S.view === 'month') { staleReport(); renderMain(); } }, () => renderSync());
+  }, true);
   // Using the New screen keeps a chosen date (checked before the tap is handled).
   ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { if (S.view === 'add') { checkKeptDate(); touch(); } }, true));
   /* ---------- tap feedback (a short vibration on every button) ---------- */

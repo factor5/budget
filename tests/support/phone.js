@@ -485,6 +485,9 @@ class Phone {
   /** Moves the phone's clock forward, e.g. past the one-hour Google sign-in. */
   async laterBy(ms) { this.now = new Date((this.now || Date.now()).valueOf() + ms); await this.page.clock.setFixedTime(this.now); }
 
+  /** A tap on nothing in particular (the screen's title). */
+  async tapAnywhere() { await this.page.getByRole('heading', { level: 1 }).click(); }
+
   /** Switching back to the app from another app. */
   async comeBackToApp() {
     await this.page.evaluate(() => {

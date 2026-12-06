@@ -64,6 +64,7 @@
       this.lastYear = store.get('g.lastYear', null); // { id, name }: last year's file, for the year view
       this.consented = store.get('g.consented', false);
       this.tokenClient = null;
+      this.signingIn = null; // the open sign-in window, if any
       this.scriptsReady = null;
       this.demo = false;
     }
@@ -75,6 +76,8 @@
     get hasSheet() { return !!(this.sheet && this.sheet.id); }
     get sheetName() { return this.sheet ? this.sheet.name : ''; }
     get signedIn() { return !!(this.token && this.token.exp > Date.now() + 60000); }
+    // Google's hour has run out or has less than 10 minutes left (docs/specs/renew-sign-in.md).
+    get renewDue() { return !(this.token && this.token.exp > Date.now() + 10 * 60000); }
 
     preload() {
       if (!this.configured) return Promise.resolve();
@@ -95,10 +98,13 @@
     }
 
     // Must be called straight from a tap: Google opens a short sign-in window.
-    signIn() {
-      if (this.signedIn) return Promise.resolve();
+    // { renew: true } asks for a new hour even while the old one hasn't fully run out.
+    // Only one window at a time: a second call while it's open waits for the same one.
+    signIn(opts) {
+      if (this.signingIn) return this.signingIn;
+      if (this.signedIn && !(opts && opts.renew)) return Promise.resolve();
       if (!this.tokenClient) return Promise.reject(new Error(T('googleLoading')));
-      return new Promise((resolve, reject) => {
+      const run = new Promise((resolve, reject) => {
         this.tokenClient.callback = (r) => {
           if (r.error) { reject(new Error(r.error_description || r.error)); return; }
           this.token = { value: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000 };
@@ -109,6 +115,10 @@
         this.tokenClient.error_callback = (e) => reject(new Error(e && e.type === 'popup_closed' ? T('signInCancelled') : T('signInFailed')));
         this.tokenClient.requestAccessToken({ prompt: this.consented ? '' : 'consent' });
       });
+      this.signingIn = run;
+      const done = () => { if (this.signingIn === run) this.signingIn = null; };
+      run.then(done, done);
+      return run;
     }
 
     signOut() {

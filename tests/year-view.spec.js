@@ -141,12 +141,13 @@ test.describe('kept numbers', () => {
     expect((await phone.yearSummary()).total).toBe(4950);
   });
 
-  test('kept numbers survive reopening the app; after the sign-in ran out the note says so', async ({ phone, budget }) => {
+  test('kept numbers survive reopening the app; after the sign-in ran out the note says so', async ({ phone, budget, google }) => {
     THIS_YEAR(budget);
     await phone.goTo('month');
     expect((await phone.monthSummary()).spending).toBe(900);
     await phone.laterBy(2 * 60 * 60 * 1000);
     await phone.reload();
+    google.onNextSignIn('cancel'); // the first tap's renewal window is closed, so the app stays signed out
     await phone.goTo('month');
     await expect(phone.reportNote()).toHaveText('Sign in to refresh. Showing the numbers from today, 10:00.');
     expect((await phone.monthSummary()).spending).toBe(900);

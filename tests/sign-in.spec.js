@@ -23,6 +23,7 @@ test('tapping "Sign in" signs in and reloads from the sheet', async ({ phone, bu
 });
 
 test('if sign-in is cancelled while saving, the entry waits on the phone', async ({ phone, google, budget }) => {
+  await phone.goTo('new'); // the first tap after opening, with the hour still fresh: no renewal later
   await phone.laterBy(HOUR + 1);
   google.onNextSignIn('cancel');
   expect(await phone.addExpense({ amount: 12, category: 'храна' })).toBe('kept');
@@ -70,4 +71,91 @@ test('a Google error is shown as Google words it, and nothing changes', async ({
   google.failNextRequest(403, 'The caller does not have permission');
   expect(await phone.editEntry({ category: 'вода' }, { amount: '81' })).toBe('The caller does not have permission');
   expect(budget.expenses()[0].amount).toBe(80);
+});
+
+test.describe('renewing on the first tap after coming back', () => {
+  const MIN = 60 * 1000;
+
+  test('with under 10 minutes left, the first tap opens Google once and still types the digit', async ({ phone, google, budget }) => {
+    await phone.laterBy(55 * MIN);
+    await phone.comeBackToApp();
+    await phone.pressKeys('7');
+    await expect.poll(() => google.signIns.length).toBe(2);
+    expect(google.signIns[1].prompt).toBe('');
+    expect(await phone.shownAmount()).toMatch(/^7/);
+    await phone.waitUntilSynced();
+
+    await phone.laterBy(20 * MIN); // the old hour would have run out by now
+    expect(await phone.addExpense({ amount: 12, category: 'храна' })).toBe('saved');
+    expect(google.signIns).toHaveLength(2);
+    expect(budget.expenses()).toHaveLength(1);
+  });
+
+  test('once the hour has run out, the first tap signs in again and the badge goes back to synced', async ({ phone, google }) => {
+    await phone.laterBy(HOUR + 1);
+    await phone.comeBackToApp();
+    await expect(phone.statusBadge()).toHaveText('Sign in');
+    await phone.pressKeys('7');
+    await phone.waitUntilSynced();
+    expect(google.signIns).toHaveLength(2);
+  });
+
+  test('with more time left, the first tap opens no window', async ({ phone, google }) => {
+    await phone.laterBy(30 * MIN);
+    await phone.comeBackToApp();
+    await phone.pressKeys('7');
+    await phone.goTo('recent');
+    await phone.goTo('new');
+    expect(google.signIns).toHaveLength(1);
+  });
+
+  test('a waiting entry goes out after renewing', async ({ phone, budget }) => {
+    await phone.goTo('new'); // use up this return's try while the hour is fresh
+    await phone.laterBy(HOUR + 1);
+    await phone.goOffline();
+    expect(await phone.addExpense({ amount: 12, category: 'храна' })).toBe('kept');
+    await phone.goOnline();
+    await phone.comeBackToApp();
+    await phone.pressKeys('7');
+    await phone.waitUntilSynced();
+    expect(budget.expenses()).toHaveLength(1);
+  });
+
+  test('if the window is closed, no more windows until leaving and coming back', async ({ phone, google }) => {
+    await phone.laterBy(HOUR + 1);
+    await phone.comeBackToApp();
+    google.onNextSignIn('cancel');
+    await phone.pressKeys('7');
+    await expect.poll(() => google.signIns.length).toBe(2);
+    await phone.pressKeys('8');
+    await phone.goTo('recent');
+    await expect(phone.statusBadge()).toHaveText('Sign in');
+    expect(google.signIns).toHaveLength(2);
+
+    await phone.comeBackToApp();
+    await phone.goTo('new');
+    await phone.waitUntilSynced();
+    expect(google.signIns).toHaveLength(3);
+  });
+
+  test('offline at the first tap: no window; the next tap once online opens it', async ({ phone, google }) => {
+    await phone.laterBy(HOUR + 1);
+    await phone.goOffline();
+    await phone.comeBackToApp();
+    await phone.pressKeys('7');
+    expect(google.signIns).toHaveLength(1);
+    await phone.goOnline();
+    await phone.pressKeys('8');
+    await phone.waitUntilSynced();
+    expect(google.signIns).toHaveLength(2);
+  });
+
+  test('a phone that has never signed in opens no window on its own', async ({ newPhone, google }) => {
+    const fresh = await newPhone({ connect: false });
+    await fresh.laterBy(HOUR + 1);
+    await fresh.comeBackToApp();
+    await fresh.tapAnywhere();
+    await fresh.tapAnywhere();
+    expect(google.signIns).toEqual([]);
+  });
 });
