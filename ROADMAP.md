@@ -4,24 +4,61 @@ Ideas for the app, and what's already done. To add an idea, put it under **Ideas
 
 ## Ideas
 
+Ideas marked **(server)** need a backend, which reverses the app's "no server of its own" rule; **(sheet)** changes the sheet's layout. Both start with a spec.
+
+### Foundation
+
+- [ ] **Apps Script backend (server).** A Google Apps Script tied to the sheet does the reading and writing; the phone talks to it and stays signed in the way Gmail does. Free and runs in the author's own Google account, but about 1–2 s per call. Deciding on it (or on the cloud function below) comes before the server ideas further down.
+- [ ] **Cloud function backend (server).** A small cloud function (for example Cloudflare Workers) instead of or next to Apps Script: faster, and needed for push notifications and outside APIs. Means keeping Google refresh tokens and financial data on a server the author maintains.
+- [ ] **Staying signed in for months (server).** Through either backend, so Google's hourly window goes away for good.
+
 ### Faster entry
 
 - [ ] **Repeat an entry.** Long-press an entry in Последни to add it again with today's date (fuel, the usual groceries).
 - [ ] **Monthly bills checklist.** Mark some categories as monthly (ток, вода, интернет, телефон, абонаменти), for example with a new column in Категории. In a new month the app shows "Bills not entered yet" and pre-fills last month's amount, so you only adjust and save.
+- [ ] **Adding up on the keypad.** A `+` key, so "12,40+3,20+8" saves as 23,60. Handy when adding up a receipt.
+- [ ] **Note suggestions.** While typing a note, suggest earlier notes from the same category.
+- [ ] **Salary pre-filled.** On the usual day of the month, Приход opens with last month's source and amount.
+- [ ] **Recurring entries added by themselves (server).** Rent, subscriptions and insurance written on their day by a timed job, marked so they can be checked.
+- [ ] **Receipt photo → entry (server).** A photo goes to an AI model, which reads the total, date, shop and a suggested category (maybe the items). You confirm before saving; a small cost per receipt.
 
 ### Seeing where the money goes
 
 - [ ] **Monthly limits per group.** A limit per group (for example Храна 400 €) in a new column in Категории. Месец shows "320 of 400 €", and saving warns when an entry pushes a group over its limit.
 - [ ] **Cost per car.** ML vs Тойота this year: fuel, repairs, insurance, and cost per month. The car is already saved with every car expense.
+- [ ] **Tap a group in Месец to see its entries.** Opens Последни filtered to that group.
+- [ ] **Biggest expenses this month.** The top 5, to see what made the month expensive.
+- [ ] **Investments over the year.** Deposits per month and the yearly total, read from Инвестиции.
+- [ ] **Net worth view.** Read-only, from the Имущество tab.
+- [ ] **Ask your budget (server).** "How much did the Toyota cost this year?" or "Why was March expensive?", answered from the sheet by an AI model.
+
+### Reminders and reports
+
+- [ ] **Monday summary.** On the first open of a week: "Last week: 312 €, mostly Храна."
+- [ ] **Reminders (server).** Push notifications: "Ток not entered yet this month", "3 entries waiting on the phone", "nothing entered for 3 days".
+- [ ] **Monthly report by email (server).** On the 1st: last month's statement compared with the average and with last year. Apps Script can send it.
+- [ ] **Unusual spending alert (server).** A daily check: "Храна is 40% above usual this month."
+
+### Catching mistakes
+
+- [ ] **Unusual amount warning.** "1 240 € for Храна? That's 20× the usual." Catches a missing comma before it reaches the sheet.
+- [ ] **Editing income and deposits on the phone.** Today only expenses can be edited or deleted in Последни.
+- [ ] **Sheet layout check.** Before writing, check the columns are where the app expects; if someone moved one in the sheet, stop with a clear message instead of writing to the wrong place.
+
+### The year boundary
+
+- [ ] **One file for all years (sheet).** Comparing years, catching up across New Year and searching everything become easy. A big migration, related to converting the old yearly sheets.
 
 ### Using it together
 
-- [ ] **Who entered it.** A "Кой" column filled in automatically from the Google account, with a small initial on each entry in Последни.
+- [ ] **Who entered it (sheet).** A "Кой" column filled in automatically from the Google account, with a small initial on each entry in Последни, and filters per person in Последни and Месец ("who spent what").
+- [ ] **Waiting entries in detail.** A tap on "2 waiting" lists what's waiting and why: offline, signed out, or a Google error.
+- [ ] **Easy setup for the second phone.** A link or QR code from Настройки that opens the app already pointing at the right sheet.
 
 ### Considered, not planned
 
-- **Daily reminder notifications.** Reliable notifications on Android need a server to send them, and the app deliberately has none. The bills checklist covers most of the need.
-- **Reading amounts from receipt photos.** Needs an outside text-recognition service and makes mistakes.
+- **Daily reminder notifications without a server.** Reliable notifications on Android need a server to send them. Planned instead as **Reminders (server)**, once there is a backend.
+- **Reading amounts from receipt photos with plain text recognition.** It makes too many mistakes. Planned instead as **Receipt photo → entry (server)**, with an AI model.
 
 ## Done
 
