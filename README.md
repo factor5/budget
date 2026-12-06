@@ -91,7 +91,7 @@ On 1 January: **Настройки → Нова година от шаблона
 
 ## Good to know
 
-- **Signing in again.** Google's sign-in lasts an hour. After that, the next save opens a short Google window that closes by itself. If the "Влез" button shows at the top right, tap it.
+- **Signing in again.** Google's sign-in lasts an hour. When it has run out or is nearly over, your first tap after opening or coming back to the app opens a short Google window that closes by itself, and the tap still does its job. If you close that window, the "Влез" button shows at the top right: tap it, or the next save asks again.
 - **Entering old expenses.** Under the amount, tap the date (or ‹ ›) to pick the day. It turns amber and stays for the next entries until you leave the Нов screen alone for 10 minutes. **Задръж** next to Категория keeps the category too, so you only type amounts. If the same amount and category is already on that day, the app asks before saving it again.
 - **Отчет.** **Месец** shows one month's statement; pick the month in the menu. **Година** shows a bar per month (one-off spending in amber on top), the average of finished months, and last year's same month as a line on each bar. Tap a bar to open that month. Last year's file is set by itself at **Нова година от шаблона**, or pick it in **Настройки → Избери файл за миналата година**.
 - **Offline.** Отчет shows the last numbers it loaded, with a note saying from when, and updates when the phone is back online. Entries saved without internet show as waiting (top right and on **Последни**). They are sent automatically when the phone is back online, or when you tap the waiting badge.
