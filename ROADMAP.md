@@ -9,6 +9,7 @@ Ideas for the app, and what's already done. To add an idea, put it under **Ideas
 - [ ] **Repeat an entry.** Long-press an entry in Последни to add it again with today's date (fuel, the usual groceries).
 - [ ] **Monthly bills checklist.** Mark some categories as monthly (ток, вода, интернет, телефон, абонаменти), for example with a new column in Категории. In a new month the app shows "Bills not entered yet" and pre-fills last month's amount, so you only adjust and save.
 - [ ] **Home-screen shortcuts.** Long-press the app icon on Android to open "Гориво", "Храна" or "Приход" with the category already chosen (`shortcuts` in the manifest plus a URL parameter).
+- [ ] **Renew the sign-in on the first tap.** When Google's hour has run out or is nearly over, the first tap after opening or returning to the app opens Google's short window, so the app is ready before Save. [Spec](docs/specs/renew-sign-in.md).
 - [ ] **Voice entry.** Say "гориво 54 тойота" and the app fills in amount, category and car. Uses the browser's speech recognition; no extra service, but it can mishear.
 
 ### Seeing where the money goes
