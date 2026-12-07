@@ -52,6 +52,9 @@ class FakeGoogle {
 
   /** Every API call fails with this status until stopFailing(). */
   failAllRequests(status, message) { this.alwaysFail = { status, message }; }
+
+  /** Reading the cells of one file fails with this status (its metadata and other files still answer). */
+  failReadsOf(fileId, status, message) { (this.readFailures = this.readFailures || {})[fileId] = { status, message }; }
   stopFailing() { this.alwaysFail = null; this.failures = []; }
 
   /** API calls get no answer at all (Wi-Fi without internet, weak signal) until answerAgain(). */
@@ -107,7 +110,8 @@ class FakeGoogle {
     const url = new URL(req.url());
     this.requests.push({ method: req.method(), path: decodeURIComponent(url.pathname) + url.search, phone: phone.name });
     try {
-      const failure = this.failures.shift() || this.alwaysFail;
+      const readOf = /^\/v4\/spreadsheets\/([^/:]+)\/values:batchGet$/.exec(url.pathname);
+      const failure = this.failures.shift() || this.alwaysFail || (readOf && this.readFailures && this.readFailures[decodeURIComponent(readOf[1])]);
       if (failure) throw new ApiError(failure.status, failure.message || 'fake failure');
       const auth = req.headers()['authorization'] || '';
       const tok = this.tokens.get(auth.replace(/^Bearer /, ''));
