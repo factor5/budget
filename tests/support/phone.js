@@ -385,9 +385,9 @@ class Phone {
     const footnote = lines.find((l) => /% of income|invested/.test(l)) || '';
     const groups = [];
     for (const bar of await this.screen().getByRole('img').all()) {
-      const label = await bar.getAttribute('aria-label'); // "Food: 380 €, average 400 €"
-      const m = /^(.*): (.*€), average (.*€)$/.exec(label);
-      groups.push({ group: m[1], amount: parseMoney(m[2]), average: parseMoney(m[3]) });
+      const label = await bar.getAttribute('aria-label'); // "Food: 380 €, average 400 €", or "Food: 380 €" before any month is finished
+      const m = /^(.*?): (.*?€)(?:, average (.*€))?$/.exec(label);
+      groups.push({ group: m[1], amount: parseMoney(m[2]), average: m[3] ? parseMoney(m[3]) : null });
     }
     return {
       income: after('Income'), spending: Math.abs(after('Spending')), regular: after('regular'), oneOff: after('one-off'), left: after('Left'),
@@ -429,8 +429,8 @@ class Phone {
   }
   async tapYearBar(month) { await this.screen().getByRole('button', { name: new RegExp('^' + month + ':') }).click(); }
 
-  /** The note above Report when it shows numbers kept on the phone. */
-  reportNote() { return this.screen().getByRole('note'); }
+  /** Report's notes: entries with an unknown category, the sheet's Баланс differing from the app's numbers. */
+  reportNotes() { return this.screen().getByRole('note'); }
 
   /* ---------- Settings ---------- */
 

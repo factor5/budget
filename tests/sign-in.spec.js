@@ -46,22 +46,21 @@ test('if Google withdraws access, the entry waits and goes out after signing in 
   expect(google.signIns).toHaveLength(2);
 });
 
-test('the Month screen asks to sign in when access has ended, and loads after signing in', async ({ phone, budget, google }) => {
-  budget.setMonth(3, { income: 100, spending: 50 });
+test('when access has ended, Month shows the phone’s numbers and reads the sheet after signing in', async ({ phone, budget, google }) => {
+  budget.addIncome({ date: '2026-03-01', amount: 100, source: 'заплата' });
   google.revokeAllTokens();
   await phone.goTo('month');
-  await expect(phone.screen()).toContainText('Tap "Sign in" at the top right.');
   await expect(phone.statusBadge()).toHaveText('Sign in');
+  expect((await phone.monthSummary()).income).toBe(0);
   await phone.tapStatus();
   await phone.waitUntilSynced();
   await phone.goTo('month');
-  expect((await phone.monthSummary()).income).toBe(100);
+  await expect.poll(async () => (await phone.monthSummary()).income).toBe(100);
 });
 
-test('when the Month screen asks to sign in, the badge offers it straight away', async ({ phone, google }) => {
+test('when Month finds access has ended, the badge offers sign-in straight away', async ({ phone, google }) => {
   google.revokeAllTokens();
   await phone.goTo('month');
-  await expect(phone.screen()).toContainText('Tap "Sign in" at the top right.');
   await expect(phone.statusBadge()).toHaveText('Sign in', { timeout: 3000 });
 });
 

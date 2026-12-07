@@ -27,7 +27,6 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 
 - [ ] **Monthly limits per group.** A limit per group (for example Храна 400 €) in a new column in Категории. Месец shows "320 of 400 €", and saving warns when an entry pushes a group over its limit.
 - [ ] **Cost per car.** ML vs Тойота this year: fuel, repairs, insurance, and cost per month. The car is already saved with every car expense.
-- [ ] **Отчет calculated from the entries.** Месец and Година worked out on the phone from Записи, Приходи and Инвестиции instead of read from Баланс: offline, waiting entries included, every entry counted (unknown categories flagged), the average of finished months, and a self-check against Баланс. Step 1 before one file for all years. [Spec](docs/specs/report-from-entries.md).
 - [ ] **Tap a group in Месец to see its entries.** Opens Последни filtered to that group.
 - [ ] **Biggest expenses this month.** The top 5, to see what made the month expensive.
 - [ ] **Investments over the year.** Deposits per month and the yearly total, read from Инвестиции.
@@ -82,3 +81,4 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 | 2026-12-02 | **Месец no longer stays on "Зареждане…".** When Google's one-hour sign-in has run out it says at once to tap Влез, and when Google doesn't answer (Wi-Fi without internet, weak signal) it gives up after 15 seconds with "Няма интернет." and **Опитай пак**. |
 | 2026-12-02 | **Year view.** The Месец tab is now **Отчет** ("Отчет 2026") with a **Месец \| Година** switch; months are picked from a menu instead of the arrows. Година shows a bar per month (regular, one-off on top), the average of finished months, and last year's same month as a mark, with the same months compared. Last year's file is set at Нова година от шаблона or picked in Настройки. Without internet Отчет shows the last numbers it loaded, with a note. Spec: [docs/specs/year-view.md](docs/specs/year-view.md). |
 | 2026-12-06 | **Renewing the sign-in on the first tap.** When Google's hour has run out or has under 10 minutes left, the first tap after opening or coming back to the app opens Google's short window, and the tap still works. [Spec](docs/specs/renew-sign-in.md). |
+| 2026-12-07 | **Отчет calculated from the entries.** Месец and Година worked out on the phone from Записи, Приходи and Инвестиции: offline, waiting entries included, unknown categories counted and flagged, the average of finished months, a self-check against Баланс. [Spec](docs/specs/report-from-entries.md). |
