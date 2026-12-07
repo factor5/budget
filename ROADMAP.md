@@ -9,6 +9,7 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 ### Foundation
 
 - [ ] **Apps Script backend (server).** A Google Apps Script tied to the sheet does the reading and writing; the phone talks to it and stays signed in the way Gmail does. Free and runs in the author's own Google account, but about 1–2 s per call. Deciding on it (or on the cloud function below) comes before the server ideas further down.
+  *Parked (2026-12-07).* Decided so far: Apps Script, not a cloud function, for timed jobs; attached to the current file (the one file after the merge), code kept in the repo and pasted into the script editor; the phone keeps talking to Google directly. An Apps Script web app probably can't keep the phone signed in (browsers withhold the Google login cookie from github.io), so it doesn't solve the sign-in. Picked up when a timed job becomes a priority.
 - [ ] **Cloud function backend (server).** A small cloud function (for example Cloudflare Workers) instead of or next to Apps Script: faster, and needed for push notifications and outside APIs. Means keeping Google refresh tokens and financial data on a server the author maintains.
 - [ ] **Staying signed in for months (server).** Through either backend, so Google's hourly window goes away for good.
 
@@ -26,6 +27,7 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 
 - [ ] **Monthly limits per group.** A limit per group (for example Храна 400 €) in a new column in Категории. Месец shows "320 of 400 €", and saving warns when an entry pushes a group over its limit.
 - [ ] **Cost per car.** ML vs Тойота this year: fuel, repairs, insurance, and cost per month. The car is already saved with every car expense.
+- [ ] **Отчет calculated from the entries.** Месец and Година worked out on the phone from Записи, Приходи and Инвестиции instead of read from Баланс: offline, waiting entries included, every entry counted (unknown categories flagged), the average of finished months, and a self-check against Баланс. Step 1 before one file for all years. [Spec](docs/specs/report-from-entries.md).
 - [ ] **Tap a group in Месец to see its entries.** Opens Последни filtered to that group.
 - [ ] **Biggest expenses this month.** The top 5, to see what made the month expensive.
 - [ ] **Investments over the year.** Deposits per month and the yearly total, read from Инвестиции.
@@ -47,7 +49,7 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 
 ### The year boundary
 
-- [ ] **One file for all years (sheet).** Comparing years, catching up across New Year and searching everything become easy. A big migration, related to converting the old yearly sheets.
+- [ ] **One file for all years (sheet).** All years in one file: one Категории list with retired categories marked, Баланс by year and month, Имущество as a dated list, any past date, and a merge script that builds the file from the converted yearly files. Comes after Отчет calculated from the entries. [Spec](docs/specs/one-file-all-years.md).
 
 ### Using it together
 
