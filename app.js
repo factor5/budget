@@ -119,13 +119,15 @@
     note: '',
     lists: store.get(K('cache.lists'), null),
     entries: store.get(K('cache.entries'), []),
+    income: store.get(K('cache.income'), []),
+    invest: store.get(K('cache.invest'), []),
     queue: store.get(K('queue'), []),
     settings: Object.assign({ quick: true, modes: true, haptics: true }, store.get(K('settings'), {})),
     month: new Date().getMonth() + 1,
     report: 'month', // Отчет: 'month' or 'year'
-    bal: store.get(K('cache.balance'), null), // last Баланс read: { sheetId, at, months }
-    balFresh: false,
-    prev: store.get(K('cache.lastYear'), null), // last year's Баланс: { id, at, months }
+    balFresh: false, // the sheet was read since Отчет last showed
+    check: null, // where the sheet's Баланс differs from the app's numbers: { month, there, here }
+    prev: store.get(K('cache.lastYearEntries'), null), // last year's file: { id, at, data: { cats, entries, income, invest } }
     prevFailed: false,
     reportError: null,
     reportBlocked: null, // 'offline' | 'signin': why the last read couldn't happen
@@ -189,13 +191,18 @@
     if (!backend.hasSheet) return;
     if (!navigator.onLine || !backend.signedIn) { renderSync(); return; }
     try {
-      const [lists, entries] = await Promise.all([backend.loadLists(), backend.loadEntries()]);
-      S.lists = lists; S.entries = entries; staleReport();
-      store.set(K('cache.lists'), lists); store.set(K('cache.entries'), entries);
+      keepSheet(await backend.loadAll()); staleReport();
       if (!(opts && opts.quiet)) render();
       else { renderSubtitle(); if (S.view === 'recent' && !S.editing) renderMain(); }
       await flush();
     } catch (e) { handleError(e); }
+  }
+
+  // What one read of the sheet brought: kept on the phone for offline use.
+  function keepSheet(d) {
+    S.lists = d.lists; S.entries = d.entries; S.income = d.income; S.invest = d.invest;
+    store.set(K('cache.lists'), d.lists); store.set(K('cache.entries'), d.entries);
+    store.set(K('cache.income'), d.income); store.set(K('cache.invest'), d.invest);
   }
 
   let flushing = false, flushRun = null;
@@ -216,11 +223,12 @@
         const row = await backend.append(op.kind, op.entry);
         sentRows[op.id] = row;
         if (op.kind === 'expense') S.entries.push(Object.assign({ row }, op.entry));
+        else (op.kind === 'income' ? S.income : S.invest).push(Object.assign({ row }, op.entry));
         S.queue.shift(); saveQueue(); sent++;
       }
     } catch (e) { handleError(e, true); }
     flushing = false;
-    store.set(K('cache.entries'), S.entries);
+    store.set(K('cache.entries'), S.entries); store.set(K('cache.income'), S.income); store.set(K('cache.invest'), S.invest);
     if (sent) reloadEntries();
     staleReport();
     renderSync(); renderSubtitle();
@@ -328,7 +336,7 @@
       await backend.preload();
       const s = await backend.pickSheet();
       toast(t('connected', { name: s.name }));
-      staleReport();
+      staleReport(); S.check = null;
       await refresh();
       render();
     } catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
@@ -743,13 +751,53 @@
     } catch (err) { toast(err.code === 'offline' ? t('noInternet') : err.message, 4000); if (err.code === 'moved') { closeSheet(); reloadEntries(); } }
   }
 
-  /* ----- Месец ----- */
   /* ----- Отчет: Месец | Година ----- */
-  // Both sides come from one read of the Баланс tab (and last year's). The last numbers read are kept on the
-  // phone and shown, with a note, when Google can't be reached.
-  const sheetKey = () => (demo ? 'demo' : backend.sheet && backend.sheet.id);
-  const balMonths = () => (S.bal && S.bal.sheetId === sheetKey() ? S.bal.months : null);
-  const prevMonths = () => { const ly = backend.lastYear; return ly && S.prev && S.prev.id === ly.id ? S.prev.months : null; };
+  // Calculated on the phone from the entries (Записи, Приходи, Инвестиции, waiting ones included) and the groups in
+  // Категории (docs/specs/report-from-entries.md). When online, Отчет reads the sheet again and compares the
+  // sheet's Баланс with the app's own numbers. Last year's file is read once and kept.
+  const UNKNOWN = ''; // the group of expenses whose category is empty or not in Категории
+  // Twelve month statements of `year`. finished: how many months count for the group averages (0: none yet).
+  function calcYear(year, data, cats, finished) {
+    const groupOf = new Map(cats.map((c) => [c.name, c.group]));
+    const names = [...new Set(cats.map((c) => c.group))];
+    const ms = Array.from({ length: 12 }, () => ({ income: 0, spend: 0, oneOff: 0, invested: 0, unknown: 0, by: {} }));
+    const at = (e) => (e.date && e.date.startsWith(year + '-') ? ms[Number(e.date.slice(5, 7)) - 1] : null);
+    data.entries.forEach((e) => {
+      const m = at(e); if (!m) return;
+      const g = groupOf.has(e.cat) ? groupOf.get(e.cat) : UNKNOWN;
+      m.spend += e.amount; if (e.oneOff) m.oneOff += e.amount;
+      if (g === UNKNOWN) m.unknown++;
+      m.by[g] = (m.by[g] || 0) + e.amount;
+    });
+    data.income.forEach((e) => { const m = at(e); if (m) m.income += e.amount; });
+    data.invest.forEach((e) => { const m = at(e); if (m) m.invested += e.amount; });
+    const avg = (g) => (finished ? ms.slice(0, finished).reduce((a, m) => a + (m.by[g] || 0), 0) / finished : null);
+    const avgs = new Map(names.concat(UNKNOWN).map((g) => [g, avg(g)]));
+    return ms.map((m) => {
+      const shown = names.concat(m.by[UNKNOWN] || avgs.get(UNKNOWN) ? [UNKNOWN] : []);
+      return {
+        income: m.income, spend: m.spend, oneOff: m.oneOff, regular: m.spend - m.oneOff, left: m.income - m.spend, invested: m.invested,
+        unknown: m.unknown, groups: shown.map((g) => ({ name: g, amount: m.by[g] || 0, avg: avgs.get(g) })),
+      };
+    });
+  }
+  // This year's entries as the phone has them: the sheet's plus the ones still waiting to be sent.
+  function phoneData() {
+    const q = (k) => S.queue.filter((x) => x.kind === k).map((x) => x.entry);
+    return { entries: S.entries.concat(q('expense')), income: S.income.concat(q('income')), invest: S.invest.concat(q('invest')) };
+  }
+  // The first month and figure where the sheet's Баланс differs from the same entries counted by the app.
+  function selfCheck(year, d) {
+    const mine = calcYear(year, d, d.lists.cats, 0);
+    for (let i = 0; i < 12; i++) {
+      for (const k of ['income', 'spend', 'oneOff', 'invested']) {
+        const there = d.balance.months[i][k], here = mine[i][k];
+        if (Math.abs(there - here) > 0.01) return { month: i + 1, there, here };
+      }
+    }
+    return null;
+  }
+  const prevData = () => { const ly = backend.lastYear; return ly && S.prev && S.prev.id === ly.id ? S.prev.data : null; };
   // Something changed (an entry sent, another sheet, signed in): read again next time Отчет shows.
   function staleReport() { S.balFresh = false; S.reportError = null; S.reportBlocked = null; }
   // The sheet's year as the calendar sees it: which month is running, which are finished.
@@ -759,36 +807,38 @@
     if (y > cy) return { y, lastMonth: 1, finished: 0, running: 1 };
     return { y, lastMonth: cm, finished: cm - 1, running: cm };
   }
-  const clock = (ts) => { const d = new Date(ts); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); };
-  const keptWhen = (ts) => dayShort(isoOf(new Date(ts))) + ', ' + clock(ts);
 
   let reportLoading = null;
   function loadReport() {
     if (reportLoading) return reportLoading;
     if (!demo && !navigator.onLine) { S.reportBlocked = 'offline'; return null; }
     if (!demo && !backend.signedIn) { S.reportBlocked = 'signin'; return null; }
-    const ly = backend.lastYear;
+    const ly = backend.lastYear, needPrev = !!ly && !prevData();
     reportLoading = (async () => {
       S.reportError = null;
-      const [cur, prev] = await Promise.allSettled([backend.loadYear(), ly ? backend.loadLastYear() : Promise.resolve(null)]);
+      const [cur, prev] = await Promise.allSettled([backend.loadAll({ balance: true }), needPrev ? backend.loadLastYear() : Promise.resolve(null)]);
       if (cur.status === 'fulfilled') {
-        S.bal = { sheetId: sheetKey(), at: Date.now(), months: cur.value.months };
-        S.balFresh = true; S.reportBlocked = null; store.set(K('cache.balance'), S.bal);
+        keepSheet(cur.value);
+        S.check = selfCheck(sheetYear(), cur.value);
+        S.balFresh = true; S.reportBlocked = null;
       } else {
         const e = cur.reason || {};
         if (e.code === 'offline') S.reportBlocked = 'offline';
         else if (e.code === 'needs-sign-in') S.reportBlocked = 'signin';
-        else S.reportError = e.message || t('somethingWrong');
+        else { S.reportError = e.message || t('somethingWrong'); if (S.lists) toast(S.reportError, 4000, { background: true }); }
         renderSync();
       }
-      if (ly && prev.status === 'fulfilled' && prev.value) {
-        S.prev = { id: ly.id, at: Date.now(), months: prev.value.months }; S.prevFailed = false; store.set(K('cache.lastYear'), S.prev);
-      } else if (ly && prev.status === 'rejected') S.prevFailed = true;
-    })().finally(() => { reportLoading = null; if (S.view === 'month') renderMain(); });
+      if (needPrev && prev.status === 'fulfilled' && prev.value) {
+        S.prev = { id: ly.id, at: Date.now(), data: prev.value }; S.prevFailed = false; store.set(K('cache.lastYearEntries'), S.prev);
+      } else if (needPrev && prev.status === 'rejected') S.prevFailed = true;
+    })().finally(() => { reportLoading = null; renderSubtitle(); if (S.view === 'month') renderMain(); });
     return reportLoading;
   }
   // After a failure, wait for the person (or reconnecting / signing in) instead of asking Google again at once.
   const retry = () => h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;padding:0 14px', onclick: () => { staleReport(); renderMain(); } }, t('tryAgain'));
+  const note = (text) => h('div', { class: 'notice', role: 'note' }, h('div', { class: 'd' }, text));
+  // 1 240 €, or with cents when whole euros would hide the difference.
+  const checkMoney = (a, b) => (Math.round(a) === Math.round(b) ? money(a) : money0(a));
 
   function viewMonth() {
     const wrap = h('div', { class: 'scroll' });
@@ -802,22 +852,26 @@
       wrap.append(h('div', { class: 'month-pick' }, sel, h('span', { class: 'small muted' }, S.month === ry.running ? t('toDate') : t('wholeMonth'))));
     }
     if (!S.balFresh && !S.reportError && !S.reportBlocked) loadReport();
-    const months = balMonths();
-    if (!months) {
+    // Nothing read from the sheet yet: there are no categories to group by.
+    if (!S.lists) {
       const msg = S.reportError || (S.reportBlocked === 'offline' ? t(S.report === 'year' ? 'yearNeedsNet' : 'monthNeedsNet')
         : S.reportBlocked === 'signin' ? t('tapSignIn') : t('loading'));
       wrap.append(h('div', { class: 'empty' }, msg));
       if (S.reportError || S.reportBlocked) wrap.append(retry());
       return wrap;
     }
-    if (!S.balFresh && (S.reportError || S.reportBlocked)) {
-      const when = keptWhen(S.bal.at);
-      const msg = S.reportError ? S.reportError + ' ' + t('keptFrom', { when }) : t(S.reportBlocked === 'signin' ? 'keptSignIn' : 'keptOffline', { when });
-      wrap.append(h('div', { class: 'notice', role: 'note' }, h('div', { class: 'd' }, msg), S.reportError ? retry() : null));
+    const months = calcYear(ry.y, phoneData(), S.lists.cats, ry.finished);
+    let unknown;
+    if (S.report === 'year') {
+      viewYear(wrap, months, ry);
+      unknown = months.slice(0, ry.lastMonth).reduce((a, m) => a + m.unknown, 0);
+    } else {
+      viewMonthStatement(wrap, months[S.month - 1]);
+      unknown = months[S.month - 1].unknown;
     }
-    if (S.report === 'year') viewYear(wrap, months, ry);
-    else viewMonthStatement(wrap, months[S.month - 1]);
-    wrap.append(h('p', { class: 'tiny muted', style: 'margin:0 4px' }, t('fromBalance')));
+    if (unknown) wrap.append(note(t(unknown === 1 ? 'unknown1' : 'unknownN', { n: unknown })));
+    if (S.check) wrap.append(note(t('balanceDiffers', { month: MONTHS[S.check.month - 1], there: checkMoney(S.check.there, S.check.here), here: checkMoney(S.check.here, S.check.there) })));
+    wrap.append(h('p', { class: 'tiny muted', style: 'margin:0 4px' }, t('fromEntries')));
     return wrap;
   }
 
@@ -834,22 +888,24 @@
       h('div', { class: 'st-rule' }),
       h('div', { class: 'st-row total' }, h('span', null, t('left')), h('span', { class: d.left < 0 ? 'neg' : 'pos' }, money0(d.left))),
       foot ? h('div', { class: 'small muted' }, foot) : null));
-    const max = Math.max(1, ...d.groups.map((g) => Math.max(g.amount, g.avg)));
+    const max = Math.max(1, ...d.groups.map((g) => Math.max(g.amount, g.avg || 0)));
     const groups = d.groups.slice().sort((a, b) => b.amount - a.amount);
+    const name = (g) => (g.name === UNKNOWN ? t('unknownGroup') : I.group(g.name));
     wrap.append(h('section', { class: 'card' },
       h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline' }, h('h2', { text: t('byGroup') }),
-        h('span', { class: 'tiny muted', style: 'display:flex;align-items:center;gap:6px' }, h('span', { 'aria-hidden': 'true', style: 'width:2px;height:12px;background:var(--ink)' }), t('avgMonth'))),
+        d.groups.some((g) => g.avg != null) ? h('span', { class: 'tiny muted', style: 'display:flex;align-items:center;gap:6px' }, h('span', { 'aria-hidden': 'true', style: 'width:2px;height:12px;background:var(--ink)' }), t('avgMonth')) : null),
       groups.map((g) => h('div', { class: 'bar-row' },
-        h('div', { class: 'bar-top' }, h('span', { style: 'font-weight:500' }, I.group(g.name)),
-          h('span', null, h('b', { style: 'font-weight:600' }, money0(g.amount)), h('span', { class: 'muted' }, ' / ' + money0(g.avg)))),
-        h('div', { class: 'bar', role: 'img', 'aria-label': I.group(g.name) + ': ' + money0(g.amount) + ', ' + t('avg') + ' ' + money0(g.avg) },
-          h('div', { class: 'fill' + (g.amount > g.avg ? ' over' : ''), style: 'width:' + Math.max(g.amount > 0 ? 1.5 : 0, g.amount / max * 100).toFixed(1) + '%' }),
-          h('div', { class: 'mark', style: 'left:' + Math.min(99.5, g.avg / max * 100).toFixed(1) + '%' }))))));
+        h('div', { class: 'bar-top' }, h('span', { style: 'font-weight:500' }, name(g)),
+          h('span', null, h('b', { style: 'font-weight:600' }, money0(g.amount)), g.avg != null ? h('span', { class: 'muted' }, ' / ' + money0(g.avg)) : null)),
+        h('div', { class: 'bar', role: 'img', 'aria-label': name(g) + ': ' + money0(g.amount) + (g.avg != null ? ', ' + t('avg') + ' ' + money0(g.avg) : '') },
+          h('div', { class: 'fill' + (g.avg != null && g.amount > g.avg ? ' over' : ''), style: 'width:' + Math.max(g.amount > 0 ? 1.5 : 0, g.amount / max * 100).toFixed(1) + '%' }),
+          g.avg != null ? h('div', { class: 'mark', style: 'left:' + Math.min(99.5, g.avg / max * 100).toFixed(1) + '%' }) : null)))));
   }
 
   // Година: a bar per month (regular, one-off on top), the average of finished months, last year's month as a mark.
   function viewYear(wrap, months, ry) {
-    const prev = prevMonths();
+    const pd = prevData();
+    const prev = pd ? calcYear(ry.y - 1, pd, pd.cats, 12) : null;
     const spend = (m) => months[m - 1].spend;
     const sum = (arr, n) => arr.slice(0, n).reduce((a, x) => a + x.spend, 0);
     const total = sum(months, ry.lastMonth);
@@ -926,7 +982,7 @@
       sheetCard.append(h('button', { type: 'button', class: 'btn secondary', onclick: chooseSheet }, backend.hasSheet ? t('changeSheet') : t('signInPick')));
       sheetCard.append(h('button', { type: 'button', class: 'btn secondary', onclick: async () => {
         const y = backend.sheetName.includes(String(year)) ? year + 1 : year;
-        try { await backend.preload(); const s = await backend.createYear(y); toast(t('created', { name: s.name }), 3500); await refresh(); render(); }
+        try { await backend.preload(); const s = await backend.createYear(y); S.check = null; toast(t('created', { name: s.name }), 3500); await refresh(); render(); }
         catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
       } }, t('newYear')));
       sheetCard.append(h('p', { class: 'tiny muted', style: 'margin:0' }, t('newYearHint', { year: backend.sheetName.includes(String(year)) ? year + 1 : year })));
@@ -956,7 +1012,7 @@
     wrap.append(h('section', { class: 'card' }, h('span', { class: 'label', text: t('security') }),
       h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.lock, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secGoogle'))),
       h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.refresh, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secOffline'))),
-      !demo && backend.hasSheet ? h('button', { type: 'button', class: 'btn danger', onclick: () => { backend.signOut(); S.entries = []; S.lists = null; store.del(K('cache.entries')); store.del(K('cache.lists')); render(); toast(t('signedOut')); } }, t('signOut')) : null));
+      !demo && backend.hasSheet ? h('button', { type: 'button', class: 'btn danger', onclick: () => { backend.signOut(); S.entries = []; S.income = []; S.invest = []; S.lists = null; S.check = null; ['cache.entries', 'cache.lists', 'cache.income', 'cache.invest'].forEach((k) => store.del(K(k))); render(); toast(t('signedOut')); } }, t('signOut')) : null));
 
     const standalone = window.matchMedia('(display-mode: standalone)').matches;
     if (!standalone) {

@@ -1,21 +1,29 @@
-// Report → Year: a bar per month, the year's average, last year's same month (docs/specs/year-view.md).
+// Report → Year: a bar per month, the year's average, last year's same month (docs/specs/year-view.md),
+// calculated on the phone from each file's entries (docs/specs/report-from-entries.md).
 // The phones' clock is 18 March 2026: January and February are finished, March is running.
 const { test, expect } = require('./support/fixtures');
 const { createBudget } = require('./support/budget');
 
-const THIS_YEAR = (budget) => budget
-  .setMonth(1, { income: 5000, spending: 1600 })
-  .setMonth(2, { income: 5000, spending: 2400, oneOff: 800 })
-  .setMonth(3, { income: 5000, spending: 900 });
+const THIS_YEAR = {
+  income: ['01', '02', '03'].map((m) => ({ date: '2026-' + m + '-01', amount: 5000, source: 'заплата' })),
+  expenses: [
+    { date: '2026-01-10', amount: 1600, category: 'храна' },
+    { date: '2026-02-10', amount: 1600, category: 'храна' },
+    { date: '2026-02-20', amount: 800, category: 'кола – ремонт', car: 'ML', oneOff: true },
+    { date: '2026-03-10', amount: 900, category: 'храна' },
+  ],
+};
 
+const day = (year, i) => year + '-' + String(i + 1).padStart(2, '0') + '-15';
 function lastYear(google, title = 'budget 2025') {
   const b = createBudget(google, title);
-  [1500, 2500, 1900, 1650, 1750, 1800, 2300, 1950, 1600, 1700, 1850, 2400].forEach((s, i) => b.setMonth(i + 1, { income: 5000, spending: s }));
+  [1500, 2500, 1900, 1650, 1750, 1800, 2300, 1950, 1600, 1700, 1850, 2400].forEach((s, i) => b.addExpense({ date: day(2025, i), amount: s, category: 'храна' }));
   return b;
 }
 
-test('Year shows a bar per month so far, one-off on top, and the year’s spending', async ({ phone, budget }) => {
-  THIS_YEAR(budget);
+test.use({ budgetOptions: THIS_YEAR });
+
+test('Year shows a bar per month so far, one-off on top, and the year’s spending', async ({ phone }) => {
   await phone.goTo('month');
   await phone.showReport('Year');
   const y = await phone.yearSummary();
@@ -29,8 +37,7 @@ test('Year shows a bar per month so far, one-off on top, and the year’s spendi
   ]);
 });
 
-test('the average counts finished months only', async ({ phone, budget }) => {
-  THIS_YEAR(budget);
+test('the average counts finished months only', async ({ phone }) => {
   await phone.goTo('month');
   await phone.showReport('Year');
   // (1600 + 2400) / 2; March's 900 so far doesn't pull it down.
@@ -38,9 +45,8 @@ test('the average counts finished months only', async ({ phone, budget }) => {
 });
 
 test.describe('in January', () => {
-  test.use({ now: '2026-01-20T10:00:00+02:00' });
-  test('there is no average yet', async ({ phone, budget }) => {
-    budget.setMonth(1, { income: 5000, spending: 700 });
+  test.use({ now: '2026-01-20T10:00:00+02:00', budgetOptions: { expenses: [{ date: '2026-01-10', amount: 700, category: 'храна' }] } });
+  test('there is no average yet', async ({ phone }) => {
     await phone.goTo('month');
     await phone.showReport('Year');
     const y = await phone.yearSummary();
@@ -49,8 +55,7 @@ test.describe('in January', () => {
   });
 });
 
-test('without last year’s file there are no marks, and a hint says where to pick it', async ({ phone, budget }) => {
-  THIS_YEAR(budget);
+test('without last year’s file there are no marks, and a hint says where to pick it', async ({ phone }) => {
   await phone.goTo('month');
   await phone.showReport('Year');
   const y = await phone.yearSummary();
@@ -59,8 +64,8 @@ test('without last year’s file there are no marks, and a hint says where to pi
   expect(y.text).toContain('To compare with last year, pick its file in Settings.');
 });
 
-test('with last year’s file: a mark per month and the same months compared', async ({ phone, budget, google }) => {
-  THIS_YEAR(budget); lastYear(google);
+test('with last year’s file: a mark per month and the same months compared', async ({ phone, google }) => {
+  lastYear(google);
   await phone.chooseLastYear('budget 2025');
   await phone.expectToast('Last year: budget 2025');
   await expect(phone.screen()).toContainText('Last year: budget 2025');
@@ -73,18 +78,53 @@ test('with last year’s file: a mark per month and the same months compared', a
   expect(y.text).not.toContain('To compare with last year');
 });
 
-test('spending more than last year shows the difference in percent', async ({ phone, budget, google }) => {
-  budget.setMonth(1, { spending: 1650 }).setMonth(2, { spending: 2750 });
-  lastYear(google);
+test.describe('spending more than last year', () => {
+  test.use({ budgetOptions: { expenses: [{ date: '2026-01-10', amount: 1650, category: 'храна' }, { date: '2026-02-10', amount: 2750, category: 'храна' }] } });
+  test('shows the difference in percent', async ({ phone, google }) => {
+    lastYear(google);
+    await phone.chooseLastYear('budget 2025');
+    await phone.expectToast('Last year: budget 2025');
+    await phone.goTo('month');
+    await phone.showReport('Year');
+    expect((await phone.yearSummary()).compare).toBe('Last year, same months: 4,000 € · +10%');
+  });
+});
+
+test('last year is calculated from its own entries and categories, unknown ones included', async ({ phone, google }) => {
+  const old = lastYear(google);
+  old.setLists({ categories: { 'Храна': ['храна'], 'Дом': ['наем'] } });
+  old.addExpense({ date: '2025-01-20', amount: 300, category: 'наем' }).addExpense({ date: '2025-02-20', amount: 100, category: 'паркинг' });
   await phone.chooseLastYear('budget 2025');
   await phone.expectToast('Last year: budget 2025');
   await phone.goTo('month');
   await phone.showReport('Year');
-  expect((await phone.yearSummary()).compare).toBe('Last year, same months: 4,000 € · +10%');
+  const y = await phone.yearSummary();
+  expect(y.bars.map((b) => b.lastYear)).toEqual([1800, 2600, 1900]);
+  expect(y.compare).toBe('Last year, same months: 4,400 € · −9%');
 });
 
-test('tapping a month’s bar opens that month', async ({ phone, budget }) => {
-  THIS_YEAR(budget);
+test('last year’s file is read once and kept', async ({ phone, google }) => {
+  const old = lastYear(google);
+  await phone.chooseLastYear('budget 2025');
+  await phone.expectToast('Last year: budget 2025');
+  await phone.goTo('month');
+  await phone.showReport('Year');
+  await expect.poll(async () => (await phone.yearSummary()).bars[0].lastYear).toBe(1500);
+  const reads = () => google.apiCalls('values:batchGet').filter((r) => r.path.includes(old.id)).length;
+  const before = reads();
+  google.files.delete(old.id); // even gone from Drive, the kept numbers stay
+  await phone.goTo('new');
+  await phone.goTo('month');
+  await phone.goOffline();
+  await phone.goTo('new');
+  await phone.goTo('month');
+  const y = await phone.yearSummary();
+  expect(y.bars.map((b) => b.lastYear)).toEqual([1500, 2500, 1900]);
+  expect(y.text).not.toContain("Couldn't load last year.");
+  expect(reads()).toBe(before);
+});
+
+test('tapping a month’s bar opens that month', async ({ phone }) => {
   await phone.goTo('month');
   await phone.showReport('Year');
   await phone.tapYearBar('February');
@@ -110,8 +150,7 @@ test('New year from the template makes the old file last year’s', async ({ pho
   await expect(phone.screen()).toContainText('Last year: ' + budget.title);
 });
 
-test('when last year’s file can’t be read, the year still shows, with a message', async ({ phone, budget, google }) => {
-  THIS_YEAR(budget);
+test('when last year’s file can’t be read, the year still shows, with a message', async ({ phone, google }) => {
   const old = lastYear(google);
   await phone.chooseLastYear('budget 2025');
   await phone.expectToast('Last year: budget 2025');
@@ -123,47 +162,30 @@ test('when last year’s file can’t be read, the year still shows, with a mess
   expect(y.text).toContain("Couldn't load last year.");
 });
 
-test.describe('kept numbers', () => {
-  test('offline after loading once, Report shows the kept numbers with a note, and updates when back', async ({ phone, budget }) => {
-    THIS_YEAR(budget);
+test.describe('offline', () => {
+  test('Year shows the phone’s numbers, a waiting entry included, with no note', async ({ phone }) => {
     await phone.goTo('month');
-    expect((await phone.monthSummary()).spending).toBe(900);
-    budget.setMonth(3, { income: 5000, spending: 950 });
-    await phone.goOffline();
-    await phone.goTo('new');
-    await phone.goTo('month');
-    await expect(phone.reportNote()).toHaveText('No internet. Showing the numbers from today, 10:00.');
-    expect((await phone.monthSummary()).spending).toBe(900);
     await phone.showReport('Year');
     expect((await phone.yearSummary()).total).toBe(4900);
-    await phone.goOnline();
-    await expect(phone.reportNote()).toHaveCount(0);
-    expect((await phone.yearSummary()).total).toBe(4950);
+    await phone.goOffline();
+    await phone.addExpense({ amount: 50, category: 'храна' });
+    await phone.goTo('month');
+    const y = await phone.yearSummary();
+    expect(y.total).toBe(4950);
+    expect(y.bars[2]).toEqual({ month: 'March', spending: 950, oneOff: 0 });
+    await expect(phone.reportNotes()).toHaveCount(0);
   });
 
-  test('kept numbers survive reopening the app; after the sign-in ran out the note says so', async ({ phone, budget, google }) => {
-    THIS_YEAR(budget);
+  test('the numbers survive reopening the app, also signed out', async ({ phone, google }) => {
     await phone.goTo('month');
     expect((await phone.monthSummary()).spending).toBe(900);
     await phone.laterBy(2 * 60 * 60 * 1000);
     await phone.reload();
     google.onNextSignIn('cancel'); // the first tap's renewal window is closed, so the app stays signed out
     await phone.goTo('month');
-    await expect(phone.reportNote()).toHaveText('Sign in to refresh. Showing the numbers from today, 10:00.');
     expect((await phone.monthSummary()).spending).toBe(900);
-    await phone.tapStatus();
-    await phone.waitUntilSynced();
-    await phone.goTo('month');
-    await expect(phone.reportNote()).toHaveCount(0);
-  });
-
-  test('offline with nothing kept: a clear message and Try again, never Loading', async ({ phone }) => {
-    await phone.goOffline();
-    await phone.goTo('month');
-    await phone.showReport('Year');
-    await expect(phone.screen()).toContainText("The year loads when you're online.");
+    await expect(phone.reportNotes()).toHaveCount(0);
     await expect(phone.screen()).not.toContainText('Loading…');
-    await expect(phone.screen().getByRole('button', { name: 'Try again' })).toBeVisible();
   });
 });
 
@@ -171,8 +193,9 @@ test('the demo shows the year with a sample last year', async ({ newPhone }) => 
   const phone = await newPhone({ demo: true });
   await phone.goTo('month');
   await phone.showReport('Year');
+  // Last year's sample comes a moment after this year's numbers.
+  await expect.poll(async () => (await phone.yearSummary()).bars.every((b) => b.lastYear > 0)).toBe(true);
   const y = await phone.yearSummary();
   expect(y.bars).toHaveLength(3);
-  expect(y.bars.every((b) => b.lastYear > 0)).toBe(true);
   expect(y.compare).toMatch(/^Last year, same months: /);
 });

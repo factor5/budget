@@ -27,8 +27,8 @@ to step through what the browser showed.
 | `add-entries.spec.js` | expenses, cars, one-off, dates, income, deposits, keypad, quick categories |
 | `recent.spec.js` | the Recent list, month and category filters, editing and deleting |
 | `search.spec.js` | search on Recent: note and car, several words, with the month and category filters, keyboard and focus, drawing 200 at a time |
-| `month.spec.js` | Report → Month: the statement, spending by group, the month menu, errors and sign-in |
-| `year-view.spec.js` | Report → Year: bars per month, the average of finished months, last year's file and marks, numbers kept for offline |
+| `month.spec.js` | Report → Month, calculated from the entries: the statement, every group, unknown categories, the average, waiting entries, the self-check against Баланс, errors and sign-in |
+| `year-view.spec.js` | Report → Year: bars per month, the average of finished months, last year's file (its own entries, read once and kept) and marks, offline |
 | `catch-up.spec.js` | catching up on old expenses: the kept date and when it goes back to today, the date line and its limits, Keep, the duplicate question |
 | `undo.spec.js` | Undo after saving: each entry kind, waiting entries, finding the row, failures, sign-in, the message |
 | `offline.spec.js` | saving without internet, the waiting queue, sending later |
@@ -61,10 +61,11 @@ test('a one-off expense is marked in the sheet', async ({ phone, budget }) => {
 });
 ```
 
-- Start the sheet with data: `test.use({ budgetOptions: { expenses: [...] } })`, or call
+- Start the sheet with data: `test.use({ budgetOptions: { expenses: [...], income: [...], deposits: [...] } })`, or call
   `budget.addExpense(...)` and then `phone.refreshCategories()` (what Settings → Refresh does).
 - Something happening elsewhere: `budget.deleteExpense(...)` (another phone or the sheet itself),
   `google.failNextRequest(503)`, `google.stopAnswering()` (no answer at all), `google.revokeAllTokens()`, `phone.goOffline()`, `phone.laterBy(ms)`.
+- The Баланс tab follows the entries like the real sheet's formulas (and, like them, leaves unlisted categories out of Разходи). `budget.setMonth(3, {...})` makes it show other numbers, for the self-check.
 - A second phone: `const other = await newPhone();`.
 - If the driver lacks a step you need, add it to `support/phone.js` rather than tapping buttons in the spec.
 

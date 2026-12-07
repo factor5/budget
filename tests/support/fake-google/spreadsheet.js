@@ -51,6 +51,7 @@ class Spreadsheet {
 
   /** values.get / batchGet: rows of values with trailing empty cells and rows left out. */
   read(a1) {
+    if (this.beforeRead) this.beforeRead(); // cells that work like formulas (set by tests/support/budget.js)
     const { tab, startRow, startCol, endRow, endCol } = this.parseRange(a1);
     const lastRow = endRow == null ? tab.usedRows : Math.min(endRow, tab.usedRows);
     const lastCol = endCol == null ? tab.usedCols : endCol;

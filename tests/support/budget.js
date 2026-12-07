@@ -22,11 +22,16 @@ const DEFAULT_CARS = ['ML', 'Тойота'];
 const DEFAULT_INCOME_SOURCES = ['заплата', 'бонуси', 'други'];
 const DEFAULT_INVEST_TYPES = ['Акции/Фондове', 'Злато', 'Кеш'];
 
-// Баланс: rows 5–11 are the month statement, rows 14–20 spending by group; column B is January, O the average.
-const BALANCE = { income: 5, spending: 6, oneOff: 7, regular: 8, left: 9, invested: 11, firstGroup: 14, avgCol: 14 };
+// Баланс: rows 5–11 are the month statement; column B is January.
+const BALANCE = { income: 5, spending: 6, oneOff: 7, regular: 8, left: 9, invested: 11 };
 
 class Budget {
-  constructor(spreadsheet) { this.s = spreadsheet; }
+  constructor(spreadsheet) {
+    this.s = spreadsheet;
+    this.pinned = spreadsheet.pinned = spreadsheet.pinned || new Set(); // months whose Баланс a test set by hand (setMonth)
+    // Баланс is formulas in the real sheet: it follows the entries on every read.
+    spreadsheet.beforeRead = () => { if (spreadsheet.tabs.some((t) => t.title === TABS.balance)) this.balanceFormulas(); };
+  }
 
   get title() { return this.s.title; }
   get id() { return this.s.id; }
@@ -58,6 +63,7 @@ class Budget {
 
   addExpense(e) { this.appendRow(TABS.entries, expenseRow(e)); return this; }
   addIncome(e) { this.appendRow(TABS.income, [toSerial(e.date), e.amount, e.source, e.note || '']); return this; }
+  addDeposit(e) { this.appendRow(TABS.invest, [toSerial(e.date), e.amount, e.type, e.note || '']); return this; }
 
   /** Inserts a row right under the header, pushing every entry down one row. */
   insertExpenseAtTop(e) {
@@ -110,21 +116,33 @@ class Budget {
   }
 
   /**
-   * What the Баланс tab shows for a month (1–12). In the real sheet these are formulas;
-   * the app only reads them, so tests set them directly.
-   * groups: { 'Храна': { amount, average }, ... }
+   * Makes the Баланс tab show these numbers for a month (1–12) instead of what its formulas work out from the
+   * entries, like a sheet whose formulas went wrong. The app only compares its own numbers with Баланс.
    */
-  setMonth(month, { income = 0, spending = 0, oneOff = 0, regular = spending - oneOff, left = income - spending, invested = 0, groups = {} }) {
+  setMonth(month, { income = 0, spending = 0, oneOff = 0, invested = 0 }) {
+    this.pinned.add(month);
+    this.putMonth(month, { income, spending, oneOff, invested });
+    return this;
+  }
+
+  /** What the real Баланс formulas show: sums per month. Like them, Разходи leaves out categories not in Категории. */
+  balanceFormulas() {
+    const listed = new Set(this.rows(TABS.lists, 1).map(([c]) => c).filter((c) => c && c !== 'Категория'));
+    const inMonth = (m) => (x) => Number(x.date.slice(5, 7)) === m;
+    const sum = (xs) => xs.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+    const exp = this.expenses().filter((x) => x.date), inc = this.income(), dep = this.deposits();
+    for (let m = 1; m <= 12; m++) {
+      if (this.pinned.has(m)) continue;
+      const es = exp.filter(inMonth(m));
+      this.putMonth(m, { income: sum(inc.filter(inMonth(m))), spending: sum(es.filter((x) => listed.has(x.category))), oneOff: sum(es.filter((x) => x.oneOff)), invested: sum(dep.filter(inMonth(m))) });
+    }
+  }
+
+  putMonth(month, { income, spending, oneOff, invested }) {
     const tab = this.s.tab(TABS.balance);
     const put = (row, v) => tab.set(row - 1, month, v);
     put(BALANCE.income, income); put(BALANCE.spending, spending); put(BALANCE.oneOff, oneOff);
-    put(BALANCE.regular, regular); put(BALANCE.left, left); put(BALANCE.invested, invested);
-    Object.entries(groups).forEach(([name, g]) => {
-      let r = BALANCE.firstGroup - 1;
-      while (tab.get(r, 0) && tab.get(r, 0) !== name) r++;
-      tab.set(r, 0, name); tab.set(r, month, g.amount || 0); tab.set(r, BALANCE.avgCol, g.average || 0);
-    });
-    return this;
+    put(BALANCE.regular, spending - oneOff); put(BALANCE.left, income - spending); put(BALANCE.invested, invested);
   }
 }
 
@@ -160,6 +178,8 @@ function createBudget(google, title, opts = {}) {
     });
   }
   (opts.expenses || []).forEach((e) => b.addExpense(e));
+  (opts.income || []).forEach((e) => b.addIncome(e));
+  (opts.deposits || []).forEach((e) => b.addDeposit(e));
   return b;
 }
 

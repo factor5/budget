@@ -37,19 +37,44 @@
     });
   }
 
-  // Баланс!A4:O21: rows 5–11 the month statement, rows 14–20 spending by group; column B is January, O the average.
+  // Баланс!A4:O21: rows 5–11 the month statement; column B is January. Read only to compare with the app's own numbers.
   function parseBalance(rows) {
     const num = (r, c) => { const v = rows[r] && rows[r][c]; return typeof v === 'number' ? v : 0; };
-    const groupRows = [];
-    for (let r = 10; r <= 16; r++) if (rows[r] && rows[r][0]) groupRows.push(r);
     const months = [];
-    for (let c = 1; c <= 12; c++) {
-      months.push({
-        income: num(1, c), spend: num(2, c), oneOff: num(3, c), regular: num(4, c), left: num(5, c), invested: num(7, c),
-        groups: groupRows.map((r) => ({ name: String(rows[r][0]), amount: num(r, c), avg: num(r, 14) })),
-      });
-    }
+    for (let c = 1; c <= 12; c++) months.push({ income: num(1, c), spend: num(2, c), oneOff: num(3, c), invested: num(7, c) });
     return { months };
+  }
+
+  const LIST_RANGES = [L.lists + '!A2:B41', L.lists + '!D2:D15', L.lists + '!F2:F20', L.lists + '!H2:H15'];
+  const DATA_RANGES = [L.entries + '!A2:F', L.income + '!A2:D', L.invest + '!A2:D'];
+  const blank = (v) => v === '' || v == null;
+  const isoOf = (v) => (typeof v === 'number' ? serialToIso(v) : String(v));
+
+  function parseLists(cats, cars, inc, inv) {
+    return {
+      cats: cats.filter((r) => r[0]).map((r) => ({ name: String(r[0]), group: String(r[1] || 'Други') })),
+      cars: cars.map((r) => r[0]).filter(Boolean).map(String),
+      incomeSources: inc.map((r) => r[0]).filter(Boolean).map(String),
+      investTypes: inv.map((r) => r[0]).filter(Boolean).map(String),
+    };
+  }
+  // Записи: Дата, Сума, Категория, Кола, Еднократен, Бележка.
+  function parseEntries(rows) {
+    const out = [];
+    rows.forEach((r, i) => {
+      if (blank(r[0]) || blank(r[1])) return;
+      out.push({ row: i + 2, date: isoOf(r[0]), amount: Number(r[1]) || 0, cat: String(r[2] || ''), car: String(r[3] || ''), oneOff: r[4] === true || r[4] === 'TRUE', note: String(r[5] || '') });
+    });
+    return out;
+  }
+  // Приходи and Инвестиции: Дата, Сума, Източник/Тип, Бележка.
+  function parseOther(rows) {
+    const out = [];
+    rows.forEach((r, i) => {
+      if (blank(r[0]) || blank(r[1])) return;
+      out.push({ row: i + 2, date: isoOf(r[0]), amount: Number(r[1]) || 0, cat: String(r[2] || ''), note: String(r[3] || '') });
+    });
+    return out;
   }
 
   /* ---------------- Google ---------------- */
@@ -229,51 +254,35 @@
     }
 
     async loadLists() {
-      const [cats, cars, inc, inv] = await this.getRanges([L.lists + '!A2:B41', L.lists + '!D2:D15', L.lists + '!F2:F20', L.lists + '!H2:H15']);
-      return {
-        cats: cats.filter((r) => r[0]).map((r) => ({ name: String(r[0]), group: String(r[1] || 'Други') })),
-        cars: cars.map((r) => r[0]).filter(Boolean).map(String),
-        incomeSources: inc.map((r) => r[0]).filter(Boolean).map(String),
-        investTypes: inv.map((r) => r[0]).filter(Boolean).map(String),
-      };
+      const [cats, cars, inc, inv] = await this.getRanges(LIST_RANGES);
+      return parseLists(cats, cars, inc, inv);
     }
 
     // Income and deposits: Дата, Сума, Източник/Тип, Бележка.
     async loadOther(kind) {
       const [rows] = await this.getRanges([(kind === 'income' ? L.income : L.invest) + '!A2:D']);
-      const out = [];
-      rows.forEach((r, i) => {
-        if (r[0] === '' || r[0] == null || r[1] === '' || r[1] == null) return;
-        out.push({ row: i + 2, date: typeof r[0] === 'number' ? serialToIso(r[0]) : String(r[0]), amount: Number(r[1]) || 0, cat: String(r[2] || ''), note: String(r[3] || '') });
-      });
-      return out;
+      return parseOther(rows);
     }
 
-    async loadEntries() {
-      const [rows] = await this.getRanges([L.entries + '!A2:F']);
-      const out = [];
-      rows.forEach((r, i) => {
-        if (r[0] === '' || r[0] == null || r[1] === '' || r[1] == null) return;
-        out.push({
-          row: i + 2,
-          date: typeof r[0] === 'number' ? serialToIso(r[0]) : String(r[0]),
-          amount: Number(r[1]) || 0,
-          cat: String(r[2] || ''),
-          car: String(r[3] || ''),
-          oneOff: r[4] === true || r[4] === 'TRUE',
-          note: String(r[5] || ''),
-        });
-      });
-      return out;
+    async loadEntries() { return parseEntries((await this.getRanges([L.entries + '!A2:F']))[0]); }
+
+    // Lists, expenses, income and deposits in one read; with { balance: true } also the Баланс tab,
+    // which the app only compares its own numbers with (docs/specs/report-from-entries.md).
+    async loadAll(opts) {
+      const withBalance = !!(opts && opts.balance);
+      const r = await this.getRanges(LIST_RANGES.concat(DATA_RANGES, withBalance ? [L.balance + '!A4:O21'] : []));
+      return {
+        lists: parseLists(r[0], r[1], r[2], r[3]),
+        entries: parseEntries(r[4]), income: parseOther(r[5]), invest: parseOther(r[6]),
+        balance: withBalance ? parseBalance(r[7]) : null,
+      };
     }
 
-    // The whole Баланс tab in one read: twelve month statements with spending by group.
-    async loadYear() { return parseBalance((await this.getRanges([L.balance + '!A4:O21']))[0]); }
-
-    // Last year's Баланс, or null when no last-year file is chosen.
+    // Last year's entries and categories, or null when no last-year file is chosen.
     async loadLastYear() {
       if (!this.lastYear) return null;
-      return parseBalance((await this.getRanges([L.balance + '!A4:O21'], this.lastYear.id))[0]);
+      const r = await this.getRanges([LIST_RANGES[0]].concat(DATA_RANGES), this.lastYear.id);
+      return { cats: parseLists(r[0], [], [], []).cats, entries: parseEntries(r[1]), income: parseOther(r[2]), invest: parseOther(r[3]) };
     }
 
     async nextRow(tab) {
@@ -347,7 +356,8 @@
     ['спорт', 'Свободно време'], ['култура, книги, кино', 'Свободно време'], ['почивки', 'Свободно време'], ['подаръци, празници, рожд. дни', 'Свободно време'],
     ['животни', 'Други'], ['техника, ремонти', 'Други'], ['услуги', 'Други'], ['данъци и такси', 'Други'], ['банкови такси', 'Други'], ['други', 'Други'],
   ];
-  const GROUPS = ['Храна', 'Дом', 'Коли', 'Семейство', 'Здраве', 'Свободно време', 'Други'];
+  // How the demo's made-up months split between categories.
+  const DEMO_SPREAD = [['храна', 0.3], ['ток', 0.25], ['гориво', 0.15], ['дрехи, обувки', 0.1], ['лекарства', 0.05], ['спорт', 0.08], ['други', 0.07]];
 
   class DemoBackend {
     constructor() {
@@ -364,9 +374,27 @@
         [d(m, Math.max(1, today - 3)), 184, 'гориво', 'Тойота'], [d(m, Math.max(1, today - 2)), 93, 'храна'], [d(m, Math.max(1, today - 2)), 12, 'битови'],
         [d(m, Math.max(1, today - 1)), 23, 'телефон'], [d(m, Math.max(1, today - 1)), 9, 'храна'], [d(m, today), 15, 'битови', '', false, 'брава'],
       ];
+      // The earlier months of this year and all of last year get made-up entries spread over the groups.
+      const made = [1580, 1720, 1690, 1800, 1610, 1950, 2100, 1700, 1640, 1720, 1660];
+      const spread = (year, mm, total, oneOff) => {
+        const day = (dd) => year + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+        const regular = total - oneOff;
+        const out = DEMO_SPREAD.map(([cat, share], i) => [day(3 + i * 3), Math.round(regular * share), cat]);
+        if (oneOff) out.push([day(25), oneOff, 'техника, ремонти', '', true]);
+        return out;
+      };
+      for (let mm = prev - 1; mm >= 1; mm--) seed.unshift(...spread(y, mm, made[mm - 1], mm === 2 ? 420 : 0));
       this.entries = seed.map((s, i) => ({ row: i + 2, date: s[0], amount: s[1], cat: s[2], car: s[3] || '', oneOff: !!s[4], note: s[5] || '' }));
-      this.income = [{ date: d(prev, 1), amount: 5407, cat: 'Свилен заплата' }, { date: d(m, 1), amount: 5407, cat: 'Свилен заплата' }];
+      this.income = [];
+      for (let mm = 1; mm <= m; mm++) this.income.push({ date: d(mm, 1), amount: 5407, cat: 'Свилен заплата', note: '' });
       this.invest = [];
+      // A made-up last year: steady months, a heavier summer and December.
+      const base = [1650, 1500, 1900, 1650, 1750, 1800, 2300, 1950, 1600, 1700, 1850, 2400];
+      this.last = { entries: [], income: [], invest: [] };
+      base.forEach((total, i) => {
+        spread(y - 1, i + 1, total, i === 6 ? 500 : 0).forEach((s) => this.last.entries.push({ date: s[0], amount: s[1], cat: s[2], car: '', oneOff: !!s[4], note: '' }));
+        this.last.income.push({ date: (y - 1) + '-' + String(i + 1).padStart(2, '0') + '-01', amount: 5200, cat: 'Свилен заплата', note: '' });
+      });
     }
     preload() { return Promise.resolve(); }
     signIn() { return Promise.resolve(); }
@@ -384,43 +412,24 @@
       };
     }
     async loadEntries() { await this.wait(); return this.entries.map((e) => Object.assign({}, e)); }
-    async loadYear() {
-      await this.wait();
-      const months = [];
-      const cm = new Date().getMonth() + 1, prev = cm > 1 ? cm - 1 : 1;
-      // The sample entries cover only last month and this one; earlier months get made-up totals.
-      const made = [1580, 1720, 1690, 1800, 1610, 1950, 2100, 1700, 1640, 1720, 1660];
-      const share = [0.3, 0.25, 0.15, 0.1, 0.05, 0.08, 0.07];
-      for (let m = 1; m <= 12; m++) {
-        if (m < prev) {
-          const spend = made[m - 1], oneOff = m === 2 ? 420 : 0;
-          months.push({ income: 5407, spend, oneOff, regular: spend - oneOff, left: 5407 - spend, invested: 0,
-            groups: GROUPS.map((g, i) => ({ name: g, amount: Math.round(spend * share[i]), avg: Math.round(1700 * share[i]) })) });
-        } else months.push(this.demoMonth(m));
+    async loadAll(opts) {
+      const lists = await this.loadLists();
+      const copy = (xs) => xs.map((e) => Object.assign({}, e));
+      const data = { lists, entries: copy(this.entries), income: copy(this.income), invest: copy(this.invest), balance: null };
+      // The demo's Баланс agrees with its entries, as the real sheet's formulas would.
+      if (opts && opts.balance) {
+        const sum = (xs, m, f) => xs.filter((e) => Number(e.date.slice(5, 7)) === m && (!f || f(e))).reduce((a, e) => a + e.amount, 0);
+        data.balance = { months: Array.from({ length: 12 }, (_, i) => ({
+          income: sum(this.income, i + 1), spend: sum(this.entries, i + 1), oneOff: sum(this.entries, i + 1, (e) => e.oneOff), invested: sum(this.invest, i + 1),
+        })) };
       }
-      return { months };
+      return data;
     }
-    // A made-up last year: steady months, a heavier summer and December.
     async loadLastYear() {
       await this.wait();
-      const base = [1650, 1500, 1900, 1650, 1750, 1800, 2300, 1950, 1600, 1700, 1850, 2400];
-      return { months: base.map((spend, i) => ({ income: 5200, spend, oneOff: i === 6 ? 500 : 0, regular: spend - (i === 6 ? 500 : 0), left: 5200 - spend, invested: 0, groups: [] })) };
+      return { cats: DEMO_CATS.map(([name, group]) => ({ name, group })), entries: this.last.entries.slice(), income: this.last.income.slice(), invest: [] };
     }
     get lastYear() { return { id: 'demo', name: T('demoLastYear') }; }
-    demoMonth(month) {
-      const grp = Object.fromEntries(DEMO_CATS);
-      const inMonth = (e) => Number(e.date.slice(5, 7)) === month;
-      const months = new Set(this.entries.map((e) => Number(e.date.slice(5, 7))));
-      const sum = (xs) => xs.reduce((s, e) => s + e.amount, 0);
-      const es = this.entries.filter(inMonth);
-      const spend = sum(es), oneOff = sum(es.filter((e) => e.oneOff)), income = sum(this.income.filter(inMonth));
-      const groups = GROUPS.map((g) => ({
-        name: g,
-        amount: sum(es.filter((e) => grp[e.cat] === g)),
-        avg: sum(this.entries.filter((e) => grp[e.cat] === g)) / Math.max(1, months.size),
-      }));
-      return { income, spend, oneOff, regular: spend - oneOff, left: income - spend, invested: sum(this.invest.filter(inMonth)), groups };
-    }
     pickLastYear() { return Promise.reject(new Error(T('demoNoGoogle'))); }
     async append(kind, e) {
       await this.wait();
