@@ -198,6 +198,11 @@
     } catch (e) { handleError(e); }
   }
 
+  // Another sheet (or signed out): nothing from the old one may show under the new name.
+  function forgetSheet() {
+    S.entries = []; S.income = []; S.invest = []; S.lists = null; S.check = null;
+    ['cache.entries', 'cache.lists', 'cache.income', 'cache.invest'].forEach((k) => store.del(K(k)));
+  }
   // What one read of the sheet brought: kept on the phone for offline use.
   function keepSheet(d) {
     S.lists = d.lists; S.entries = d.entries; S.income = d.income; S.invest = d.invest;
@@ -336,7 +341,7 @@
       await backend.preload();
       const s = await backend.pickSheet();
       toast(t('connected', { name: s.name }));
-      staleReport(); S.check = null;
+      forgetSheet(); staleReport(); renderSubtitle();
       await refresh();
       render();
     } catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
@@ -475,12 +480,14 @@
       } else {
         const row = sentRows[op.id];
         const r = await backend.remove(row, Object.assign({ row }, op.entry), op.kind);
-        if (op.kind === 'expense') {
-          const at = typeof r === 'number' && r > 0 ? r : row;
-          S.entries = S.entries.filter((x) => x.row !== at).map((x) => (x.row > at ? Object.assign({}, x, { row: x.row - 1 }) : x));
-          store.set(K('cache.entries'), S.entries);
-          reloadEntries();
-        }
+        // Take it out of what the phone keeps too (Отчет counts income and deposits as well), rows below move up.
+        const list = op.kind === 'expense' ? 'entries' : op.kind;
+        const at = typeof r === 'number' && r > 0 ? r : row, e = op.entry;
+        const i = S[list].findIndex((x) => x.row === at && x.date === e.date && x.amount === e.amount && x.cat === e.cat);
+        if (i >= 0) S[list].splice(i, 1);
+        if (at > 0) S[list] = S[list].map((x) => (x.row > at ? Object.assign({}, x, { row: x.row - 1 }) : x));
+        store.set(K('cache.' + list), S[list]);
+        if (op.kind === 'expense') reloadEntries();
       }
     } catch (e) {
       toast(t(op.kind === 'expense' ? 'undoFailedExpense' : op.kind === 'income' ? 'undoFailedIncome' : 'undoFailedInvest'), UNDO_MS);
@@ -756,12 +763,13 @@
   // Категории (docs/specs/report-from-entries.md). When online, Отчет reads the sheet again and compares the
   // sheet's Баланс with the app's own numbers. Last year's file is read once and kept.
   const UNKNOWN = ''; // the group of expenses whose category is empty or not in Категории
-  // Twelve month statements of `year`. finished: how many months count for the group averages (0: none yet).
-  function calcYear(year, data, cats, finished) {
+  // Twelve month statements of a file's entries. finished: how many months count for the group averages (0: none yet).
+  function calcYear(data, cats, finished) {
     const groupOf = new Map(cats.map((c) => [c.name, c.group]));
     const names = [...new Set(cats.map((c) => c.group))];
     const ms = Array.from({ length: 12 }, () => ({ income: 0, spend: 0, oneOff: 0, invested: 0, unknown: 0, by: {} }));
-    const at = (e) => (e.date && e.date.startsWith(year + '-') ? ms[Number(e.date.slice(5, 7)) - 1] : null);
+    // By month only, as Баланс does: an entry in this file counts even if its date says another year.
+    const at = (e) => ms[Number(String(e.date || '').slice(5, 7)) - 1] || null;
     data.entries.forEach((e) => {
       const m = at(e); if (!m) return;
       const g = groupOf.has(e.cat) ? groupOf.get(e.cat) : UNKNOWN;
@@ -787,8 +795,8 @@
     return { entries: S.entries.concat(q('expense')), income: S.income.concat(q('income')), invest: S.invest.concat(q('invest')) };
   }
   // The first month and figure where the sheet's Баланс differs from the same entries counted by the app.
-  function selfCheck(year, d) {
-    const mine = calcYear(year, d, d.lists.cats, 0);
+  function selfCheck(d) {
+    const mine = calcYear(d, d.lists.cats, 0);
     for (let i = 0; i < 12; i++) {
       for (const k of ['income', 'spend', 'oneOff', 'invested']) {
         const there = d.balance.months[i][k], here = mine[i][k];
@@ -799,7 +807,9 @@
   }
   const prevData = () => { const ly = backend.lastYear; return ly && S.prev && S.prev.id === ly.id ? S.prev.data : null; };
   // Something changed (an entry sent, another sheet, signed in): read again next time Отчет shows.
-  function staleReport() { S.balFresh = false; S.reportError = null; S.reportBlocked = null; }
+  // Each change counts up, so a read that started before it isn't taken as fresh (it may lack an entry just sent).
+  let reportGen = 0;
+  function staleReport() { S.balFresh = false; S.reportError = null; S.reportBlocked = null; reportGen++; }
   // The sheet's year as the calendar sees it: which month is running, which are finished.
   function reportYear() {
     const y = sheetYear(), now = new Date(), cy = now.getFullYear(), cm = now.getMonth() + 1;
@@ -808,24 +818,26 @@
     return { y, lastMonth: cm, finished: cm - 1, running: cm };
   }
 
+  const PREV_FOR = 24 * 60 * 60 * 1000; // last year's file is read again after a day; the kept copy shows meanwhile
   let reportLoading = null;
   function loadReport() {
     if (reportLoading) return reportLoading;
     if (!demo && !navigator.onLine) { S.reportBlocked = 'offline'; return null; }
     if (!demo && !backend.signedIn) { S.reportBlocked = 'signin'; return null; }
-    const ly = backend.lastYear, needPrev = !!ly && !prevData();
+    const ly = backend.lastYear, needPrev = !!ly && !(prevData() && Date.now() - S.prev.at < PREV_FOR);
+    const gen = reportGen;
     reportLoading = (async () => {
       S.reportError = null;
       const [cur, prev] = await Promise.allSettled([backend.loadAll({ balance: true }), needPrev ? backend.loadLastYear() : Promise.resolve(null)]);
-      if (cur.status === 'fulfilled') {
+      if (gen !== reportGen) { /* something changed meanwhile: the next showing reads again */ } else if (cur.status === 'fulfilled') {
         keepSheet(cur.value);
-        S.check = selfCheck(sheetYear(), cur.value);
+        S.check = selfCheck(cur.value);
         S.balFresh = true; S.reportBlocked = null;
       } else {
         const e = cur.reason || {};
         if (e.code === 'offline') S.reportBlocked = 'offline';
         else if (e.code === 'needs-sign-in') S.reportBlocked = 'signin';
-        else { S.reportError = e.message || t('somethingWrong'); if (S.lists) toast(S.reportError, 4000, { background: true }); }
+        else S.reportError = e.message || t('somethingWrong');
         renderSync();
       }
       if (needPrev && prev.status === 'fulfilled' && prev.value) {
@@ -860,7 +872,9 @@
       if (S.reportError || S.reportBlocked) wrap.append(retry());
       return wrap;
     }
-    const months = calcYear(ry.y, phoneData(), S.lists.cats, ry.finished);
+    // A failed read: the phone's numbers still show; say so, with Try again (reading again waits for the person).
+    if (S.reportError) wrap.append(h('div', { class: 'notice', role: 'alert' }, h('div', { class: 'd' }, S.reportError), retry()));
+    const months = calcYear(phoneData(), S.lists.cats, ry.finished);
     let unknown;
     if (S.report === 'year') {
       viewYear(wrap, months, ry);
@@ -905,7 +919,7 @@
   // Година: a bar per month (regular, one-off on top), the average of finished months, last year's month as a mark.
   function viewYear(wrap, months, ry) {
     const pd = prevData();
-    const prev = pd ? calcYear(ry.y - 1, pd, pd.cats, 12) : null;
+    const prev = pd ? calcYear(pd, pd.cats, 12) : null;
     const spend = (m) => months[m - 1].spend;
     const sum = (arr, n) => arr.slice(0, n).reduce((a, x) => a + x.spend, 0);
     const total = sum(months, ry.lastMonth);
@@ -982,7 +996,7 @@
       sheetCard.append(h('button', { type: 'button', class: 'btn secondary', onclick: chooseSheet }, backend.hasSheet ? t('changeSheet') : t('signInPick')));
       sheetCard.append(h('button', { type: 'button', class: 'btn secondary', onclick: async () => {
         const y = backend.sheetName.includes(String(year)) ? year + 1 : year;
-        try { await backend.preload(); const s = await backend.createYear(y); S.check = null; toast(t('created', { name: s.name }), 3500); await refresh(); render(); }
+        try { await backend.preload(); const s = await backend.createYear(y); forgetSheet(); staleReport(); toast(t('created', { name: s.name }), 3500); await refresh(); render(); }
         catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
       } }, t('newYear')));
       sheetCard.append(h('p', { class: 'tiny muted', style: 'margin:0' }, t('newYearHint', { year: backend.sheetName.includes(String(year)) ? year + 1 : year })));
@@ -1012,7 +1026,7 @@
     wrap.append(h('section', { class: 'card' }, h('span', { class: 'label', text: t('security') }),
       h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.lock, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secGoogle'))),
       h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.refresh, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secOffline'))),
-      !demo && backend.hasSheet ? h('button', { type: 'button', class: 'btn danger', onclick: () => { backend.signOut(); S.entries = []; S.income = []; S.invest = []; S.lists = null; S.check = null; ['cache.entries', 'cache.lists', 'cache.income', 'cache.invest'].forEach((k) => store.del(K(k))); render(); toast(t('signedOut')); } }, t('signOut')) : null));
+      !demo && backend.hasSheet ? h('button', { type: 'button', class: 'btn danger', onclick: () => { backend.signOut(); forgetSheet(); render(); toast(t('signedOut')); } }, t('signOut')) : null));
 
     const standalone = window.matchMedia('(display-mode: standalone)').matches;
     if (!standalone) {

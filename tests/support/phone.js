@@ -441,6 +441,16 @@ class Phone {
     await this.pickInGooglePicker(fileTitle);
   }
 
+  /** Settings → Change sheet, then pick it in Google's file picker. */
+  async changeSheet(fileTitle) {
+    await this.goTo('settings');
+    await this.screen().getByRole('button', { name: 'Change sheet' }).click();
+    await this.pickInGooglePicker(fileTitle);
+  }
+
+  /** Report's error message when reading the sheet failed (shown with Try again). */
+  reportError() { return this.screen().getByRole('alert'); }
+
   async refreshCategories() {
     await this.goTo('settings');
     await this.screen().getByRole('button', { name: 'Refresh' }).click();

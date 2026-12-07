@@ -117,11 +117,41 @@ test.describe('with a filled sheet', () => {
     await expect(phone.reportNotes()).toHaveCount(0);
   });
 
-  test('an error from Google doesn’t hide the month: the numbers show and the error is a message', async ({ phone, google }) => {
+  test('an error from Google doesn’t hide the month: the numbers show, with the error and Try again', async ({ phone, google, budget }) => {
     google.failAllRequests(500, 'Internal error encountered.');
     await phone.goTo('month');
-    await phone.expectToast('Internal error encountered.');
+    await expect(phone.reportError()).toContainText('Internal error encountered.');
     expect((await phone.monthSummary()).spending).toBe(2303);
+    // It stays until the person tries again, and then the sheet is read.
+    await phone.goTo('new');
+    await phone.goTo('month');
+    await expect(phone.reportError()).toContainText('Internal error encountered.');
+    google.stopFailing();
+    budget.addExpense({ date: '2026-03-17', amount: 97, category: 'лекарства' });
+    await phone.reportError().getByRole('button', { name: 'Try again' }).click();
+    await expect(phone.reportError()).toHaveCount(0);
+    await expect.poll(async () => (await phone.monthSummary()).spending).toBe(2400);
+  });
+
+  test('undoing a sent income or deposit takes it out of the month', async ({ phone }) => {
+    await phone.addIncome({ amount: 100, source: 'бонуси' });
+    await phone.waitUntilSynced();
+    await phone.undo();
+    await phone.addDeposit({ amount: 50, type: 'Злато' });
+    await phone.waitUntilSynced();
+    await phone.undo();
+    await phone.goOffline(); // what the phone keeps, without a fresh read
+    await phone.goTo('month');
+    expect(await phone.monthSummary()).toMatchObject({ income: 5407, footnote: '57% of income · invested 300 €' });
+  });
+
+  test('an income sent while Month is reading the sheet still counts', async ({ phone }) => {
+    await phone.goOffline();
+    await phone.addIncome({ amount: 100, source: 'бонуси' });
+    await phone.goTo('month');
+    await phone.goOnline(); // sending and reading start together
+    await phone.waitUntilSynced();
+    await expect.poll(async () => (await phone.monthSummary()).income).toBe(5507);
   });
 
   test('when the one-hour sign-in has run out, Month shows the phone’s numbers and reads the sheet after signing in', async ({ phone, budget, google }) => {
@@ -206,7 +236,25 @@ test('a lasting Google error does not make the app ask Google over and over', as
   google.failAllRequests(500, 'Internal error encountered.');
   const before = google.apiCalls().length;
   await phone.goTo('month');
-  await phone.expectToast('Internal error encountered.');
+  await expect(phone.reportError()).toContainText('Internal error encountered.');
   await phone.page.waitForTimeout(2000);
   expect(google.apiCalls().length - before).toBeLessThan(5);
+});
+
+test('after changing sheet, Month never shows the old sheet’s numbers, even when the new one can’t be read', async ({ phone, budget, google }) => {
+  budget.addExpense({ date: '2026-03-02', amount: 200, category: 'храна' });
+  await monthOnceRead(phone, { spending: 200 });
+  const other = createBudget(google, 'budget 2026 – вила', { expenses: [{ date: '2026-03-05', amount: 70, category: 'ток' }] });
+  google.failReadsOf(other.id, 500, 'Internal error encountered.');
+  await phone.changeSheet(other.title);
+  await expect.poll(() => phone.subtitle()).toBe(other.title);
+  await phone.goTo('month');
+  await expect(phone.screen()).toContainText('Internal error encountered.');
+  await expect(phone.screen().getByRole('region', { name: 'Month summary' })).toHaveCount(0);
+});
+
+test('an expense dated in another year counts in its month, as Баланс counts it', async ({ phone, budget }) => {
+  budget.addExpense({ date: '2026-03-02', amount: 200, category: 'храна' }).addExpense({ date: '2025-03-30', amount: 50, category: 'храна' });
+  await monthOnceRead(phone, { spending: 250 });
+  await expect(phone.reportNotes()).toHaveCount(0);
 });

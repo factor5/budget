@@ -124,6 +124,24 @@ test('last year’s file is read once and kept', async ({ phone, google }) => {
   expect(reads()).toBe(before);
 });
 
+test('after a day, last year’s file is read again', async ({ phone, google }) => {
+  const old = lastYear(google);
+  await phone.chooseLastYear('budget 2025');
+  await phone.expectToast('Last year: budget 2025');
+  await phone.goTo('month');
+  await phone.showReport('Year');
+  await expect.poll(async () => (await phone.yearSummary()).bars[0].lastYear).toBe(1500);
+  old.addExpense({ date: '2025-01-28', amount: 100, category: 'храна' }); // a receipt added later
+  await phone.goTo('new');
+  await phone.goTo('month');
+  expect((await phone.yearSummary()).bars[0].lastYear).toBe(1500); // the kept copy, the same day
+  await phone.laterBy(25 * 60 * 60 * 1000);
+  await phone.reload(); // the next morning: opening the app renews the sign-in on the first tap
+  await phone.goTo('month');
+  await phone.showReport('Year');
+  await expect.poll(async () => (await phone.yearSummary()).bars[0].lastYear).toBe(1600);
+});
+
 test('tapping a month’s bar opens that month', async ({ phone }) => {
   await phone.goTo('month');
   await phone.showReport('Year');

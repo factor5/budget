@@ -28,7 +28,9 @@ entries it already has. It also removes a dependency that one file for all years
 
 - An expense whose category is **empty or not in Категории** still counts in Разходи and Остават (Баланс today
   silently leaves out an unlisted category).
-- Such entries are grouped as **Непозната категория** (EN **Unknown category**) in Разходи по групи, and Отчет shows a
+- An entry counts in the month of its date whatever year the date says, as Баланс counts by month (an entry
+  dated 30 December in this year's file counts in December).
+- Such entries with an unknown category are grouped as **Непозната категория** (EN **Unknown category**) in Разходи по групи, and Отчет shows a
   note: **3 записа с непозната категория.** (EN **3 entries with an unknown category.**)
 
 ### Average
@@ -41,8 +43,8 @@ entries it already has. It also removes a dependency that one file for all years
 
 - Отчет works fully offline from the entries kept on the phone, and includes entries still **waiting** to be sent.
 - The note "numbers from today, 10:00" goes away for the current year's file: the numbers are always the phone's own.
-  Last year's file is loaded once and kept; while it can't be loaded, Година shows this year without the comparison,
-  as today.
+  Last year's file is loaded once and kept, and read again after a day (so receipts added to it later arrive); while
+  it can't be loaded and nothing is kept, Година shows this year without the comparison, as today.
 
 ### Self-check against Баланс
 
