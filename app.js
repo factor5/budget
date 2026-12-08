@@ -1038,6 +1038,8 @@
           ? h('button', { type: 'button', class: 'btn', onclick: async () => { S.installEvent.prompt(); await S.installEvent.userChoice; S.installEvent = null; renderMain(); } }, t('installBtn'))
           : h('p', { class: 'small', style: 'margin:0;color:var(--ink-2)' }, t('installHint'))));
     }
+    // version.js; tools/bump.js raises it with every change to what the app serves.
+    wrap.append(h('p', { class: 'tiny muted app-version', style: 'margin:0;text-align:center' }, t('appVersion', { n: window.APP_VERSION })));
     return wrap;
   }
 

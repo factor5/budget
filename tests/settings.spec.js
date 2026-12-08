@@ -1,6 +1,9 @@
 // Settings: following the sheet's lists, language, theme, switching sheets, a new year, signing out, installing.
 const { test, expect } = require('./support/fixtures');
+const fs = require('fs');
+const path = require('path');
 const { createBudget, openBudget } = require('./support/budget');
+const { version } = require('../tools/sw-version');
 
 test.describe('lists from the Категории tab', () => {
   test('Refresh picks up categories added or removed in the sheet', async ({ phone, budget }) => {
@@ -174,6 +177,11 @@ test('Sign out leaves no entries on the phone, last year’s included', async ({
   await phone.screen().getByRole('button', { name: 'Sign out of Google' }).click();
   await phone.expectToast('Signed out.');
   expect((await phone.keptOnPhone()).filter((k) => k.startsWith('cache.'))).toEqual([]);
+});
+
+test('Settings shows the app version, the one the offline copy is named after', async ({ phone }) => {
+  const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
+  expect(await phone.appVersion()).toBe(version(sw));
 });
 
 test.describe('install', () => {
