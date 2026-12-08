@@ -4,12 +4,12 @@
 // 1. Texts: i18n.js has the same keys in bg and en, with the same {placeholders}, and every
 //    literal t('key') / T('key') in app.js and backend.js exists (a missing key shows its name on screen).
 // 2. Offline: every file index.html loads, and every file in sw.js SHELL, exists, and index.html's
-//    files are all in SHELL (otherwise the installed app breaks without internet).
+//    files are all in SHELL (otherwise the installed app breaks without internet). version.js matches sw.js.
 // 3. Tests: no test.only, and no test.skip / test.fixme (known bugs use test.fail(), see tests/README.md).
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { shell } = require('../sw-version');
+const { shell, version, appVersion } = require('../sw-version');
 
 const R = path.join(__dirname, '..', '..');
 const read = (f) => fs.readFileSync(path.join(R, f), 'utf8');
@@ -45,6 +45,8 @@ for (const f of new Set([...loaded, ...list])) {
   if (f !== './' && !fs.existsSync(path.join(R, f))) bad(`missing file: ${f} (loaded by index.html or listed in sw.js SHELL)`);
 }
 for (const f of loaded) if (!list.includes(f)) bad(`sw.js: index.html loads ${f}, but it is not in SHELL, so the app breaks offline`);
+// The version Settings shows is the one the offline copy is named after (tools/bump.js raises both).
+if (appVersion(read('version.js')) !== version(read('sw.js'))) bad(`version.js says ${appVersion(read('version.js'))} but sw.js VERSION is ${version(read('sw.js'))}; use node tools/bump.js`);
 
 // 3. Tests
 for (const f of fs.readdirSync(path.join(R, 'tests')).filter((f) => f.endsWith('.spec.js'))) {

@@ -9,7 +9,7 @@ Read before you change an area: `README.md` (what the app does and how it maps t
 | `index.html`, `styles.css`, `app.js` | screens and their behaviour |
 | `backend.js` | reading and writing the Google Sheet, the offline queue, the demo data |
 | `i18n.js` | every text, Bulgarian (`bg`, primary) and English (`en`) |
-| `theme.js`, `sw.js`, `manifest.webmanifest`, `icons/` | theme, offline cache (`VERSION`, `SHELL`), install |
+| `theme.js`, `sw.js`, `version.js`, `manifest.webmanifest`, `icons/` | theme, offline cache (`VERSION`, `SHELL`), the version Настройки shows (raised with `VERSION` by `tools/bump.js`), install |
 | `config.js` | the author's real Google values (not secret). Don't edit it. |
 
 ## Git and pull requests

@@ -441,6 +441,13 @@ class Phone {
     await this.pickInGooglePicker(fileTitle);
   }
 
+  /** The app version at the foot of Settings, as a number. */
+  async appVersion() {
+    await this.goTo('settings');
+    const text = (await this.screen().getByText(/^(Version|Версия) \d+$/).textContent()).trim();
+    return Number(text.replace(/\D/g, ''));
+  }
+
   /** What the app keeps on this phone (browser storage), by key: to check that signing out leaves nothing behind. */
   async keptOnPhone() { return this.page.evaluate(() => Object.keys(localStorage)); }
 
