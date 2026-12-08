@@ -11,13 +11,22 @@ const indexToCol = (i) => { let s = ''; i += 1; while (i > 0) { const r = (i - 1
 const isEmpty = (v) => v === undefined || v === null || v === '';
 
 class Tab {
-  constructor(title, sheetId) { this.title = title; this.sheetId = sheetId; this.rows = []; }
+  constructor(title, sheetId) { this.title = title; this.sheetId = sheetId; this.rows = []; this.formats = []; }
   get(r, c) { const row = this.rows[r]; return row ? row[c] : undefined; }
   set(r, c, v) { while (this.rows.length <= r) this.rows.push([]); this.rows[r][c] = v; }
+  /** A cell's number format ({ type, pattern }), or undefined for none: what Sheets shows depends on it. */
+  getFormat(r, c) { const row = this.formats[r]; return row ? row[c] : undefined; }
+  setFormat(r, c, f) { while (this.formats.length <= r) this.formats.push([]); this.formats[r][c] = f; }
+  /** Inserts or deletes whole rows of values and formats together, like a person doing it in Sheets. */
+  spliceRows(start, deleteCount, ...rows) {
+    while (this.formats.length < start) this.formats.push([]);
+    this.rows.splice(start, deleteCount, ...rows);
+    this.formats.splice(start, deleteCount, ...rows.map(() => []));
+  }
   /** Number of rows up to the last one that has any value. */
   get usedRows() { for (let r = this.rows.length - 1; r >= 0; r--) if ((this.rows[r] || []).some((v) => !isEmpty(v))) return r + 1; return 0; }
   get usedCols() { return Math.max(0, ...this.rows.map((row) => { const row2 = row || []; for (let c = row2.length - 1; c >= 0; c--) if (!isEmpty(row2[c])) return c + 1; return 0; })); }
-  clone() { const t = new Tab(this.title, this.sheetId); t.rows = this.rows.map((r) => (r ? r.slice() : [])); return t; }
+  clone() { const t = new Tab(this.title, this.sheetId); t.rows = this.rows.map((r) => (r ? r.slice() : [])); t.formats = this.formats.map((r) => (r ? r.slice() : [])); return t; }
 }
 
 class Spreadsheet {
@@ -94,15 +103,29 @@ class Spreadsheet {
         const n = g.endRowIndex - g.startRowIndex;
         const c0 = g.startColumnIndex || 0; const c1 = g.endColumnIndex == null ? Math.max(tab.usedCols, c0) : g.endColumnIndex;
         for (let c = c0; c < c1; c++) {
-          for (let r = tab.usedRows - 1; r >= g.startRowIndex; r--) tab.set(r + n, c, tab.get(r, c));
-          for (let r = g.startRowIndex; r < g.endRowIndex; r++) tab.set(r, c, undefined);
+          for (let r = Math.max(tab.usedRows, tab.formats.length) - 1; r >= g.startRowIndex; r--) { tab.set(r + n, c, tab.get(r, c)); tab.setFormat(r + n, c, tab.getFormat(r, c)); }
+          for (let r = g.startRowIndex; r < g.endRowIndex; r++) { tab.set(r, c, undefined); tab.setFormat(r, c, undefined); }
         }
         return {};
       }
       case 'copyPaste': {
-        // Formats are not modelled; check the ranges are valid and move on.
-        this.tabById(body.source.sheetId); this.tabById(body.destination.sheetId);
+        // Only number formats are modelled (not colours, checkboxes or dropdowns).
+        const src = body.source; const dst = body.destination;
+        const from = this.tabById(src.sheetId); const to = this.tabById(dst.sheetId);
         if (body.pasteType !== 'PASTE_FORMAT') throw new ApiError(400, 'fake: only PASTE_FORMAT is supported');
+        if (src.startRowIndex < 0) throw new ApiError(400, 'fake: copyPaste source starts above the first row');
+        const h = src.endRowIndex - src.startRowIndex; const w = src.endColumnIndex - src.startColumnIndex;
+        const copied = [];
+        for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) copied.push([i, j, from.getFormat(src.startRowIndex + i, src.startColumnIndex + j)]);
+        copied.forEach(([i, j, f]) => to.setFormat(dst.startRowIndex + i, dst.startColumnIndex + j, f));
+        return {};
+      }
+      case 'repeatCell': {
+        const g = body.range; const tab = this.tabById(g.sheetId);
+        if (body.fields !== 'userEnteredFormat.numberFormat') throw new ApiError(400, 'fake: repeatCell only sets userEnteredFormat.numberFormat');
+        const f = body.cell && body.cell.userEnteredFormat && body.cell.userEnteredFormat.numberFormat;
+        if (!f || !f.type) throw new ApiError(400, 'fake: repeatCell needs a numberFormat with a type');
+        for (let r = g.startRowIndex; r < g.endRowIndex; r++) for (let c = g.startColumnIndex; c < g.endColumnIndex; c++) tab.setFormat(r, c, { type: f.type, pattern: f.pattern || '' });
         return {};
       }
       case 'updateCells': {
@@ -118,7 +141,7 @@ class Spreadsheet {
       case 'deleteDimension': {
         const g = body.range; const tab = this.tabById(g.sheetId);
         if (g.dimension !== 'ROWS') throw new ApiError(400, 'fake: only ROWS deletion is supported');
-        tab.rows.splice(g.startIndex, g.endIndex - g.startIndex);
+        tab.spliceRows(g.startIndex, g.endIndex - g.startIndex);
         return {};
       }
       default:
