@@ -105,6 +105,17 @@ test.describe('with a filled sheet', () => {
     expect((await phone.monthSummary()).spending).toBe(2303);
   });
 
+  test('Refresh in Settings checks Баланс again, so a fixed sheet clears the note', async ({ phone, budget }) => {
+    budget.setMonth(3, { income: 5407, spending: 2363, oneOff: 1420, invested: 300 });
+    await phone.goTo('month');
+    await expect(phone.reportNotes()).toHaveCount(1);
+    budget.setMonth(3, { income: 5407, spending: 2303, oneOff: 1420, invested: 300 }); // fixed in the sheet
+    await phone.refreshCategories();
+    await phone.goOffline(); // no fresh read from Report itself
+    await phone.goTo('month');
+    await expect(phone.reportNotes()).toHaveCount(0);
+  });
+
   test('an entry still waiting on the phone doesn’t make Баланс look different', async ({ phone, google }) => {
     await phone.goOffline();
     await phone.addExpense({ amount: 40, category: 'храна' });

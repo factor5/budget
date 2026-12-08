@@ -137,6 +137,8 @@
     installEvent: null,
   };
   const saveQueue = () => store.set(K('queue'), S.queue);
+  // Kept by versions before Отчет was calculated from the entries; nothing reads them any more.
+  ['cache.balance', 'cache.lastYear'].forEach((k) => store.del(K(k)));
 
   function groupOf(cat) {
     const c = S.lists && S.lists.cats.find((x) => x.name === cat);
@@ -191,7 +193,7 @@
     if (!backend.hasSheet) return;
     if (!navigator.onLine || !backend.signedIn) { renderSync(); return; }
     try {
-      keepSheet(await backend.loadAll()); staleReport();
+      keepSheet(await backend.loadAll({ balance: true })); staleReport();
       if (!(opts && opts.quiet)) render();
       else { renderSubtitle(); if (S.view === 'recent' && !S.editing) renderMain(); }
       await flush();
@@ -203,9 +205,11 @@
     S.entries = []; S.income = []; S.invest = []; S.lists = null; S.check = null;
     ['cache.entries', 'cache.lists', 'cache.income', 'cache.invest'].forEach((k) => store.del(K(k)));
   }
-  // What one read of the sheet brought: kept on the phone for offline use.
+  // What one read of the sheet brought: kept on the phone for offline use. Баланс came in the same read,
+  // so the self-check is worked out again here (a fixed cause clears the note at once).
   function keepSheet(d) {
     S.lists = d.lists; S.entries = d.entries; S.income = d.income; S.invest = d.invest;
+    S.check = d.balance ? selfCheck(d) : null;
     store.set(K('cache.lists'), d.lists); store.set(K('cache.entries'), d.entries);
     store.set(K('cache.income'), d.income); store.set(K('cache.invest'), d.invest);
   }
@@ -831,7 +835,6 @@
       const [cur, prev] = await Promise.allSettled([backend.loadAll({ balance: true }), needPrev ? backend.loadLastYear() : Promise.resolve(null)]);
       if (gen !== reportGen) { /* something changed meanwhile: the next showing reads again */ } else if (cur.status === 'fulfilled') {
         keepSheet(cur.value);
-        S.check = selfCheck(cur.value);
         S.balFresh = true; S.reportBlocked = null;
       } else {
         const e = cur.reason || {};
@@ -1026,7 +1029,7 @@
     wrap.append(h('section', { class: 'card' }, h('span', { class: 'label', text: t('security') }),
       h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.lock, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secGoogle'))),
       h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.refresh, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secOffline'))),
-      !demo && backend.hasSheet ? h('button', { type: 'button', class: 'btn danger', onclick: () => { backend.signOut(); forgetSheet(); render(); toast(t('signedOut')); } }, t('signOut')) : null));
+      !demo && backend.hasSheet ? h('button', { type: 'button', class: 'btn danger', onclick: () => { backend.signOut(); forgetSheet(); S.prev = null; store.del(K('cache.lastYearEntries')); render(); toast(t('signedOut')); } }, t('signOut')) : null));
 
     const standalone = window.matchMedia('(display-mode: standalone)').matches;
     if (!standalone) {
