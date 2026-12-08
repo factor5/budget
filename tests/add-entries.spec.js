@@ -66,6 +66,36 @@ test.describe('expenses', () => {
   });
 });
 
+test.describe('dates in the sheet', () => {
+  // Sheets shows a date cell without a date format as a plain number ("46099").
+  test('an added expense shows its date as a date, below the existing rows', async ({ phone, budget }) => {
+    budget.addExpense({ date: '2026-03-01', amount: 100, category: 'ток' });
+    await phone.addExpense({ amount: 7, category: 'вода' });
+    expect(budget.datesAsShown('Записи')).toEqual(['01.03.2026', '18.03.2026']);
+  });
+
+  test('the first entry in an empty sheet shows its date as a date', async ({ phone, budget }) => {
+    await phone.addExpense({ amount: 7, category: 'вода' });
+    expect(budget.datesAsShown('Записи')).toEqual(['18.03.2026']);
+  });
+
+  test('a row added under one without a date format still gets it', async ({ phone, budget, google }) => {
+    budget.addExpense({ date: '2026-03-01', amount: 100, category: 'ток' });
+    google.file(budget.title).tab('Записи').setFormat(1, 0, undefined);
+    await phone.addExpense({ amount: 7, category: 'вода' });
+    expect(budget.datesAsShown('Записи')).toEqual(['46082', '18.03.2026']);
+  });
+
+  test('added income and deposits show their dates as dates', async ({ phone, budget }) => {
+    await phone.fillEntry({ kind: 'Income' });
+    await phone.addIncome({ amount: 5407, source: 'заплата' });
+    await phone.fillEntry({ kind: 'Deposit' });
+    await phone.addDeposit({ amount: 300, type: 'Злато' });
+    expect(budget.datesAsShown('Приходи')).toEqual(['18.03.2026']);
+    expect(budget.datesAsShown('Инвестиции')).toEqual(['18.03.2026']);
+  });
+});
+
 test.describe('cars', () => {
   test('car categories ask which car, and the car goes into the sheet', async ({ phone, budget }) => {
     await phone.fillEntry({ amount: 80, choice: 'храна' });

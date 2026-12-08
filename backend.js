@@ -12,6 +12,8 @@
   // Google Sheets stores dates as days since 30 Dec 1899.
   const EPOCH = Date.UTC(1899, 11, 30);
   const isoToSerial = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - EPOCH) / 864e5); };
+  // How the author's sheet shows dates in column A of Записи, Приходи and Инвестиции (locale bg_BG).
+  const DATE_FORMAT = { type: 'DATE', pattern: 'dd.mm.yyyy' };
   const serialToIso = (n) => new Date(EPOCH + Math.round(n) * 864e5).toISOString().slice(0, 10);
 
   // Layout of the new-format budget file.
@@ -301,12 +303,15 @@
       const r = await this.nextRow(tab);
       const idx = r - 1, cols = values.length;
       const cell = (v) => ({ userEnteredValue: typeof v === 'number' ? { numberValue: v } : typeof v === 'boolean' ? { boolValue: v } : { stringValue: String(v) } });
-      const span = (row) => ({ sheetId, startRowIndex: row, endRowIndex: row + 1, startColumnIndex: 0, endColumnIndex: cols });
+      const span = (row, c1 = cols) => ({ sheetId, startRowIndex: row, endRowIndex: row + 1, startColumnIndex: 0, endColumnIndex: c1 });
       await this.api('POST', this.sheetsUrl(':batchUpdate'), {
         requests: [
           { insertRange: { range: span(idx), shiftDimension: 'ROWS' } },
-          // Same date format, checkbox and dropdowns as the row below.
-          { copyPaste: { source: span(idx + 1), destination: span(idx), pasteType: 'PASTE_FORMAT' } },
+          // Same formats, checkbox and dropdowns as the last entry above. The row below is usually
+          // empty and unformatted (the app adds at the bottom); only the first entry has nothing above.
+          { copyPaste: { source: span(idx > 1 ? idx - 1 : idx + 1), destination: span(idx), pasteType: 'PASTE_FORMAT' } },
+          // The date always as a date, even if the row it copied from had none ("46353" otherwise).
+          { repeatCell: { range: span(idx, 1), cell: { userEnteredFormat: { numberFormat: DATE_FORMAT } }, fields: 'userEnteredFormat.numberFormat' } },
           { updateCells: { start: { sheetId, rowIndex: idx, columnIndex: 0 }, rows: [{ values: values.map(cell) }], fields: 'userEnteredValue' } },
         ],
       });

@@ -8,6 +8,9 @@ const TABS = { entries: 'Записи', income: 'Приходи', invest: 'Ин�
 const EPOCH = Date.UTC(1899, 11, 30);
 const toSerial = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - EPOCH) / 864e5); };
 const fromSerial = (n) => new Date(EPOCH + Math.round(n) * 864e5).toISOString().slice(0, 10);
+// Column A of Записи, Приходи and Инвестиции in the author's file (locale bg_BG).
+const DATE_FORMAT = { type: 'DATE', pattern: 'dd.mm.yyyy' };
+const DATED_TABS = ['Записи', 'Приходи', 'Инвестиции'];
 
 const DEFAULT_CATEGORIES = {
   'Храна': ['храна'],
@@ -48,6 +51,19 @@ class Budget {
 
   deposits() { return this.rows(TABS.invest, 4).map(([date, amount, type, note]) => ({ date: fromSerial(date), amount, type, note: note || '' })); }
 
+  /** Column A of a tab's data rows as Sheets shows it: "18.03.2026" with a date format, "46099" without one. */
+  datesAsShown(title) {
+    const tab = this.s.tab(title);
+    const out = [];
+    for (let r = 1; r < tab.usedRows; r++) {
+      const v = tab.get(r, 0);
+      if (v === undefined || v === null || v === '') continue;
+      const f = tab.getFormat(r, 0);
+      out.push(typeof v === 'number' && f && f.type === 'DATE' && f.pattern === 'dd.mm.yyyy' ? fromSerial(v).split('-').reverse().join('.') : String(v));
+    }
+    return out;
+  }
+
   /** Non-empty data rows of a tab, below the header row. */
   rows(title, cols) {
     const tab = this.s.tab(title);
@@ -67,14 +83,16 @@ class Budget {
 
   /** Inserts a row right under the header, pushing every entry down one row. */
   insertExpenseAtTop(e) {
-    this.s.tab(TABS.entries).rows.splice(1, 0, expenseRow(e));
+    const tab = this.s.tab(TABS.entries);
+    tab.spliceRows(1, 0, expenseRow(e));
+    tab.setFormat(1, 0, DATE_FORMAT);
     return this;
   }
 
   /** Deletes the expense row matching all the given fields (the rows below move up). */
   deleteExpense(match) {
     const tab = this.s.tab(TABS.entries);
-    tab.rows.splice(this.expenseRowIndex(match), 1);
+    tab.spliceRows(this.expenseRowIndex(match), 1);
     return this;
   }
 
@@ -99,6 +117,7 @@ class Budget {
     const tab = this.s.tab(title);
     const r = Math.max(1, tab.usedRows);
     values.forEach((v, c) => tab.set(r, c, v));
+    if (DATED_TABS.includes(title)) tab.setFormat(r, 0, DATE_FORMAT);
   }
 
   /** Replaces the lists on the Категории tab. Pass only what changes. */
