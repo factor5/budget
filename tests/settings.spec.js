@@ -161,6 +161,21 @@ test('Sign out forgets the sheet and ends Google access', async ({ phone, google
   expect(google.signIns.map((s) => s.prompt)).toEqual(['consent', 'consent']);
 });
 
+test('Sign out leaves no entries on the phone, last year’s included', async ({ phone, google }) => {
+  const old = createBudget(google, 'budget 2025');
+  old.addExpense({ date: '2025-03-10', amount: 120, category: 'храна' });
+  await phone.chooseLastYear('budget 2025');
+  await phone.expectToast('Last year: budget 2025');
+  await phone.goTo('month');
+  await phone.showReport('Year');
+  await expect.poll(async () => (await phone.yearSummary()).bars[2].lastYear).toBe(120);
+  expect((await phone.keptOnPhone()).filter((k) => k.startsWith('cache.'))).not.toEqual([]);
+  await phone.goTo('settings');
+  await phone.screen().getByRole('button', { name: 'Sign out of Google' }).click();
+  await phone.expectToast('Signed out.');
+  expect((await phone.keptOnPhone()).filter((k) => k.startsWith('cache.'))).toEqual([]);
+});
+
 test.describe('install', () => {
   test('explains how to install when Chrome has not offered it', async ({ phone }) => {
     await phone.goTo('settings');

@@ -441,6 +441,9 @@ class Phone {
     await this.pickInGooglePicker(fileTitle);
   }
 
+  /** What the app keeps on this phone (browser storage), by key: to check that signing out leaves nothing behind. */
+  async keptOnPhone() { return this.page.evaluate(() => Object.keys(localStorage)); }
+
   /** Settings → Change sheet, then pick it in Google's file picker. */
   async changeSheet(fileTitle) {
     await this.goTo('settings');
