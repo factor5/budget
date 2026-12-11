@@ -83,13 +83,28 @@ test('Latest shows the 80 newest, and offers older ones by month', async ({ phon
   expect(await phone.recentEntries()).toHaveLength(85);
 });
 
-test('last year’s sheet can be browsed through December', async ({ newPhone, google }) => {
-  const { createBudget } = require('./support/budget');
-  createBudget(google, 'budget 2025 (new format)', { expenses: [{ date: '2025-12-30', amount: 60, category: 'храна' }] });
-  const phone = await newPhone({ sheet: 'budget 2025 (new format)' });
-  await phone.goTo('recent');
-  expect((await phone.recentMonthChoices()).slice(0, 3)).toEqual(['Latest', 'December', 'November']);
-  expect(await phone.recentDays()).toEqual([{ day: 'December 30 2025', total: 60 }]);
+test.describe('every year in one file', () => {
+  test.use({ budgetOptions: {
+    categories: { 'Храна': ['храна'], 'Дом': ['ток', 'ипотека'] }, retired: ['ипотека'],
+    expenses: [
+      { date: '2019-05-02', amount: 400, category: 'ипотека' },
+      { date: '2025-12-30', amount: 60, category: 'храна' },
+      { date: '2026-03-02', amount: 20, category: 'храна' },
+    ],
+  } });
+
+  test('Latest runs back into last year; the month choices are this year’s', async ({ phone }) => {
+    await phone.goTo('recent');
+    expect(await phone.recentMonthChoices()).toEqual(['Latest', 'March', 'February', 'January']);
+    expect(await phone.recentDays()).toEqual([{ day: 'March 2', total: 20 }, { day: 'December 30 2025', total: 60 }, { day: 'May 2 2019', total: 400 }]);
+  });
+
+  test('the category filter lists a retired category used years ago, and finds its entries', async ({ phone }) => {
+    await phone.goTo('recent');
+    expect(await phone.recentCategoryChoices()).toEqual(['All', 'храна', 'ипотека']);
+    await phone.filterRecent({ category: 'ипотека' });
+    expect(await phone.recentDays()).toEqual([{ day: 'May 2 2019', total: 400 }]);
+  });
 });
 
 test.describe('changing an entry', () => {

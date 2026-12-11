@@ -1,5 +1,6 @@
-// The yearly budget file ("budget 2026 (new format)") as the person sees it in Google Sheets.
-// This is the contract between the app and the sheet: which tab holds what, in which column.
+// The budget file for all years (a copy of "budget template all years") as the person sees it in Google Sheets.
+// This is the contract between the app and the sheet: which tab holds what, in which column
+// (docs/specs/one-file-all-years.md). createBudget(…, { layout: 'yearly' }) makes a yearly file of the old layout.
 // Tests read and change the sheet only through this file, never through raw cells.
 
 const TABS = { entries: 'Записи', income: 'Приходи', invest: 'Инвестиции', balance: 'Баланс', lists: 'Категории' };
@@ -25,8 +26,13 @@ const DEFAULT_CARS = ['ML', 'Тойота'];
 const DEFAULT_INCOME_SOURCES = ['заплата', 'бонуси', 'други'];
 const DEFAULT_INVEST_TYPES = ['Акции/Фондове', 'Злато', 'Кеш'];
 
-// Баланс: rows 5–11 are the month statement; column B is January.
+// Баланс: B1 is the year it shows; rows 5–11 are that year's month statement; column B is January.
 const BALANCE = { income: 5, spending: 6, oneOff: 7, regular: 8, left: 9, invested: 11 };
+// Категории: A category, B group, C вид, D active mark ("не" = retired), rows 2–101; F cars, G their mark, rows 2–21;
+// I income sources (2–15); K investment types (2–12); M the groups for Баланс (2–11).
+const LISTS = { cat: 0, group: 1, kind: 2, catMark: 3, car: 5, carMark: 6, income: 8, invest: 10, groups: 12 };
+// The yearly files before (old layout): A category, B group, D cars, F income sources, H investment types, nothing in B1.
+const YEARLY = { cat: 0, group: 1, car: 3, income: 5, invest: 7 };
 
 class Budget {
   constructor(spreadsheet) {
@@ -120,19 +126,46 @@ class Budget {
     if (DATED_TABS.includes(title)) tab.setFormat(r, 0, DATE_FORMAT);
   }
 
-  /** Replaces the lists on the Категории tab. Pass only what changes. */
-  setLists({ categories, cars, incomeSources, investTypes } = {}) {
+  get yearly() { return !!this.s.yearly; }
+
+  /**
+   * Replaces the lists on the Категории tab. Pass only what changes. retired: category names marked "не" (they stay
+   * in categories, with their group); retiredCars: car names marked "не" (listed after the active cars).
+   */
+  setLists({ categories, retired = [], cars, retiredCars = [], incomeSources, investTypes } = {}) {
     const tab = this.s.tab(TABS.lists);
     const column = (col, values, max) => { for (let i = 0; i < max; i++) tab.set(i + 1, col, values[i] === undefined ? undefined : values[i]); };
+    if (this.yearly) {
+      if (categories) {
+        const flat = Object.entries(categories).flatMap(([group, names]) => names.map((n) => [n, group]));
+        for (let i = 0; i < 40; i++) { tab.set(i + 1, YEARLY.cat, flat[i] ? flat[i][0] : undefined); tab.set(i + 1, YEARLY.group, flat[i] ? flat[i][1] : undefined); }
+      }
+      if (cars) column(YEARLY.car, cars, 14);
+      if (incomeSources) column(YEARLY.income, incomeSources, 19);
+      if (investTypes) column(YEARLY.invest, investTypes, 14);
+      return this;
+    }
     if (categories) {
       const flat = Object.entries(categories).flatMap(([group, names]) => names.map((n) => [n, group]));
-      for (let i = 0; i < 40; i++) { tab.set(i + 1, 0, flat[i] ? flat[i][0] : undefined); tab.set(i + 1, 1, flat[i] ? flat[i][1] : undefined); }
+      for (let i = 0; i < 100; i++) {
+        const c = flat[i];
+        tab.set(i + 1, LISTS.cat, c ? c[0] : undefined); tab.set(i + 1, LISTS.group, c ? c[1] : undefined);
+        tab.set(i + 1, LISTS.kind, c ? 'Променлив' : undefined); tab.set(i + 1, LISTS.catMark, c && retired.includes(c[0]) ? 'не' : undefined);
+      }
+      column(LISTS.groups, [...new Set(flat.map((c) => c[1]))], 10);
     }
-    if (cars) column(3, cars, 14);
-    if (incomeSources) column(5, incomeSources, 19);
-    if (investTypes) column(7, investTypes, 14);
+    if (cars) {
+      const all = cars.concat(retiredCars);
+      for (let i = 0; i < 20; i++) { tab.set(i + 1, LISTS.car, all[i]); tab.set(i + 1, LISTS.carMark, all[i] && retiredCars.includes(all[i]) ? 'не' : undefined); }
+    }
+    if (incomeSources) column(LISTS.income, incomeSources, 14);
+    if (investTypes) column(LISTS.invest, investTypes, 11);
     return this;
   }
+
+  /** Баланс!B1: the year Баланс shows (the author changes it in Sheets). */
+  showYear(year) { this.s.tab(TABS.balance).set(0, 1, year); return this; }
+  get shownYear() { return this.s.tab(TABS.balance).get(0, 1); }
 
   /**
    * Makes the Баланс tab show these numbers for a month (1–12) instead of what its formulas work out from the
@@ -144,10 +177,14 @@ class Budget {
     return this;
   }
 
-  /** What the real Баланс formulas show: sums per month. Like them, Разходи leaves out categories not in Категории. */
+  /**
+   * What the real Баланс formulas show: sums per month of the year in B1 (a yearly file: by month only).
+   * Like them, Разходи leaves out categories not in Категории.
+   */
   balanceFormulas() {
     const listed = new Set(this.rows(TABS.lists, 1).map(([c]) => c).filter((c) => c && c !== 'Категория'));
-    const inMonth = (m) => (x) => Number(x.date.slice(5, 7)) === m;
+    const year = this.shownYear;
+    const inMonth = (m) => (x) => Number(x.date.slice(5, 7)) === m && (this.yearly || Number(x.date.slice(0, 4)) === year);
     const sum = (xs) => xs.reduce((a, x) => a + (Number(x.amount) || 0), 0);
     const exp = this.expenses().filter((x) => x.date), inc = this.income(), dep = this.deposits();
     for (let m = 1; m <= 12; m++) {
@@ -168,11 +205,17 @@ class Budget {
 function expenseRow(e) { return [toSerial(e.date), e.amount, e.category, e.car || '', !!e.oneOff, e.note || '']; }
 function matches(x, m) { return Object.entries(m).every(([k, v]) => x[k] === v); }
 
-/** Creates a budget file in the fake Drive, like a copy of "budget template". */
+/**
+ * Creates a budget file in the fake Drive, like a copy of "budget template all years" (year: what Баланс!B1 shows,
+ * 2026 unless given). layout: 'yearly' makes one of the yearly files from before, which has no year in Баланс!B1.
+ */
 function createBudget(google, title, opts = {}) {
   const s = google.createSpreadsheet(title);
+  s.yearly = opts.layout === 'yearly';
   const lists = s.addTab(TABS.lists);
-  ['Категория', 'Група', '', 'Кола', '', 'Източник', '', 'Тип'].forEach((h, c) => lists.set(0, c, h || undefined));
+  const heads = s.yearly ? ['Категория', 'Група', '', 'Кола', '', 'Източник', '', 'Тип']
+    : ['Категория', 'Група', 'Вид', 'Активна', '', 'Кола', 'Активна', '', 'Източник', '', 'Тип', '', 'Групи'];
+  heads.forEach((h, c) => lists.set(0, c, h || undefined));
   const entries = s.addTab(TABS.entries);
   ['Дата', 'Сума', 'Категория', 'Кола', 'Еднократен', 'Бележка'].forEach((h, c) => entries.set(0, c, h));
   const income = s.addTab(TABS.income);
@@ -180,6 +223,8 @@ function createBudget(google, title, opts = {}) {
   const invest = s.addTab(TABS.invest);
   ['Дата', 'Сума', 'Тип', 'Бележка'].forEach((h, c) => invest.set(0, c, h));
   const balance = s.addTab(TABS.balance);
+  balance.set(0, 0, 'Баланс по месеци');
+  if (!s.yearly) balance.set(0, 1, opts.year || 2026);
   // Column A as in the author's real Баланс tab (rows 5–11).
   balance.set(4, 0, 'Приходи'); balance.set(5, 0, 'Разходи'); balance.set(6, 0, 'в т.ч. еднократни');
   balance.set(7, 0, 'Регулярни разходи'); balance.set(8, 0, 'Остават (приходи − разходи)');
@@ -190,8 +235,8 @@ function createBudget(google, title, opts = {}) {
   const b = new Budget(s);
   if (!(opts.withoutTabs || []).includes(TABS.lists)) {
     b.setLists({
-      categories: opts.categories || DEFAULT_CATEGORIES,
-      cars: opts.cars || DEFAULT_CARS,
+      categories: opts.categories || DEFAULT_CATEGORIES, retired: opts.retired || [],
+      cars: opts.cars || DEFAULT_CARS, retiredCars: opts.retiredCars || [],
       incomeSources: opts.incomeSources || DEFAULT_INCOME_SOURCES,
       investTypes: opts.investTypes || DEFAULT_INVEST_TYPES,
     });

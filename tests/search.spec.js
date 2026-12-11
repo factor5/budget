@@ -14,7 +14,7 @@ const found = async (phone) => (await phone.recentEntries()).map((e) => e.amount
 test.describe('finding entries', () => {
   test.use({ budgetOptions: { expenses } });
 
-  test('finds part of a word in the note, ignoring case, across the whole year', async ({ phone }) => {
+  test('finds part of a word in the note, ignoring case, across every year', async ({ phone }) => {
     await phone.search('гуми');
     expect(await found(phone)).toEqual([60, 400]);
     await phone.clearSearch();
@@ -58,14 +58,14 @@ test.describe('finding entries', () => {
     expect((await phone.recentEntries())[0].details).toBe('Тойота · Зимни ГУМИ');
   });
 
-  test('a chosen month narrows the search to it; Latest becomes Whole year', async ({ phone }) => {
+  test('a chosen month narrows the search to it; Latest becomes All years', async ({ phone }) => {
     await phone.goTo('recent');
     expect(await phone.recentSelectedMonth()).toBe('Latest');
     await phone.search('гум');
-    expect(await phone.recentSelectedMonth()).toBe('Whole year');
+    expect(await phone.recentSelectedMonth()).toBe('All years');
     await phone.filterRecent({ month: 'February' });
     expect(await found(phone)).toEqual([60]);
-    expect(await phone.recentMonthChoices()).toEqual(['Whole year', 'March', 'February', 'January']);
+    expect(await phone.recentMonthChoices()).toEqual(['All years', 'March', 'February', 'January']);
     await phone.clearSearch();
     expect(await phone.recentMonthChoices()).toEqual(['Latest', 'March', 'February', 'January']);
   });
@@ -77,14 +77,14 @@ test.describe('finding entries', () => {
     expect(await found(phone)).toEqual([60, 400]);
   });
 
-  test('nothing found offers the whole year when a filter is on, and keeps the text', async ({ phone }) => {
+  test('nothing found offers all years when a filter is on, and keeps the text', async ({ phone }) => {
     await phone.goTo('recent');
     await phone.filterRecent({ month: 'March', category: 'гориво' });
     await phone.search('гуми');
     await expect(phone.screen()).toContainText('Nothing matches "гуми".');
-    await phone.screen().getByRole('button', { name: 'Search the whole year' }).click();
+    await phone.screen().getByRole('button', { name: 'Search all years' }).click();
     expect(await found(phone)).toEqual([60, 400]);
-    expect(await phone.recentSelectedMonth()).toBe('Whole year');
+    expect(await phone.recentSelectedMonth()).toBe('All years');
     expect(await phone.recentCategoryChoices()).toContain('All');
     await expect(phone.searchBox()).toHaveValue('гуми');
   });
@@ -92,7 +92,7 @@ test.describe('finding entries', () => {
   test('without a filter, nothing found has no button', async ({ phone }) => {
     await phone.search('велосипед');
     await expect(phone.screen()).toContainText('Nothing matches "велосипед".');
-    await expect(phone.screen().getByRole('button', { name: 'Search the whole year' })).toHaveCount(0);
+    await expect(phone.screen().getByRole('button', { name: 'Search all years' })).toHaveCount(0);
   });
 
   test('the ✕ clears the search and shows the latest entries again', async ({ phone }) => {
@@ -165,14 +165,20 @@ test.describe('finding entries', () => {
   });
 });
 
-test('the whole year is searched past the 80 latest entries', async ({ phone, budget }) => {
+test('every year is searched, past the 80 latest entries, offline too', async ({ phone, budget }) => {
+  budget.addExpense({ date: '2023-06-14', amount: 210, category: 'гориво', car: 'ML', note: 'гуми летни' });
   budget.addExpense({ date: '2026-01-02', amount: 300, category: 'гориво', note: 'гуми' });
   for (let i = 0; i < 85; i++) budget.addExpense({ date: '2026-03-' + String(1 + (i % 18)).padStart(2, '0'), amount: 1, category: 'храна', note: 'хляб' });
   await phone.refreshCategories();
   await phone.goTo('recent');
   expect(await phone.recentEntries()).toHaveLength(80);
   await phone.search('гуми');
-  expect(await found(phone)).toEqual([300]);
+  expect(await found(phone)).toEqual([300, 210]);
+  expect((await phone.recentDays()).map((d) => d.day)).toEqual(['January 2', 'June 14 2023']);
+  await phone.goOffline();
+  await phone.clearSearch();
+  await phone.search('летни');
+  expect(await found(phone)).toEqual([210]);
   await phone.clearSearch();
   await phone.search('хляб');
   expect(await phone.recentEntries()).toHaveLength(85);
