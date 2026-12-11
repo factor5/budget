@@ -81,7 +81,7 @@
       signInCancelled: 'Входът беше прекъснат.', signInFailed: 'Входът не успя.', errorN: 'Грешка {n}',
       wrongFormat: 'Тази таблица не е в новия формат (липсва: {missing}).', pickYear: 'Изберете таблицата за всички години.',
       oldLayout: 'Това е годишен файл (старият формат). Избери общия файл.',
-      olderQ: 'Това е за {year}. Да запиша ли?', olderSave: 'Запиши', demoNoGoogle: 'В демото няма връзка с Google.', demoSheet: 'Демо (без връзка с Google)',
+      olderQ: 'Това е за {year}. Да запиша ли?', olderSave: 'Запиши', demoSheet: 'Демо (без връзка с Google)',
       entryMoved: 'Записът е променен от друго устройство. Списъкът е обновен – опитайте пак.',
     },
     en: {
@@ -154,7 +154,7 @@
       signInCancelled: 'Sign-in was cancelled.', signInFailed: 'Sign-in failed.', errorN: 'Error {n}',
       wrongFormat: "This sheet isn't in the new format (missing: {missing}).", pickYear: 'Pick the sheet for all years.',
       oldLayout: 'This is a yearly file (the old layout). Pick the file for all years.',
-      olderQ: 'This is for {year}. Save it?', olderSave: 'Save', demoNoGoogle: 'The demo has no connection to Google.', demoSheet: 'Demo (not connected to Google)',
+      olderQ: 'This is for {year}. Save it?', olderSave: 'Save', demoSheet: 'Demo (not connected to Google)',
       entryMoved: 'This entry was changed on another device. The list has been refreshed; try again.',
     },
   };

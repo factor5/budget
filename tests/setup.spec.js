@@ -99,6 +99,33 @@ test.describe('still on a yearly file after the update', () => {
     expect(yearly.expenses()).toEqual([]);
   });
 
+  test('on the file for all years, the first tap on the waiting badge reads it, sends, and says how many went', async ({ phone, budget, google }) => {
+    google.failAllRequests(503, 'Service unavailable'); // the entry waits on the phone
+    await phone.addExpense({ amount: 40, category: 'храна' });
+    await phone.connectedBeforeUpdate(budget);
+    google.stopFailing();
+    await phone.tapStatus();
+    await expect(phone.toast()).toHaveText('Sent: 1');
+    expect(budget.expenses()).toEqual([expect.objectContaining({ amount: 40, category: 'храна' })]);
+  });
+
+  test('sending and a refresh asked for at once read the file once', async ({ phone, budget, google }) => {
+    const reads = () => google.apiCalls('values:batchGet').length;
+    const fullReads = () => google.apiCalls('values:batchGet').filter((r) => decodeURIComponent(r.path).includes('Категории')).length;
+    google.failAllRequests(503, 'Service unavailable'); // the entry waits on the phone
+    await phone.addExpense({ amount: 40, category: 'храна' });
+    await phone.laterBy(55 * 60 * 1000); // under 10 minutes of the sign-in left
+    const atStart = reads();
+    await phone.connectedBeforeUpdate(budget);
+    await expect.poll(reads).toBeGreaterThan(atStart); // the read on opening fails too
+    google.stopFailing();
+    const before = fullReads();
+    await phone.pressKeys('7'); // the first tap renews the sign-in, then sends and refreshes together
+    await expect.poll(() => budget.expenses().length).toBe(1);
+    await phone.waitUntilSynced();
+    expect(fullReads() - before).toBe(1);
+  });
+
   test('a phone that opens on one shows the message instead of the screens', async ({ phone, google }) => {
     const yearly = createBudget(google, 'budget 2026 (new format)', { layout: 'yearly' });
     await phone.connectedBeforeUpdate(yearly);

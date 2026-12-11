@@ -447,7 +447,8 @@ class Phone {
    */
   async connectedBeforeUpdate(file) {
     const sheet = { id: file.id, name: file.title, sheetIds: Object.fromEntries(file.s.tabs.map((t) => [t.title, t.sheetId])) };
-    await this.page.evaluate((v) => localStorage.setItem('g.sheet', JSON.stringify(v)), sheet);
+    // That version kept no layout marks.
+    await this.page.evaluate((v) => { localStorage.setItem('g.sheet', JSON.stringify(v)); localStorage.removeItem('layoutOk'); localStorage.removeItem('oldLayout'); }, sheet);
     await this.reload();
   }
 

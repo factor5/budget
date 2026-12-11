@@ -244,6 +244,26 @@ test.describe('a date in an earlier year', () => {
     expect(budget.expenses().map((e) => e.date)).toEqual(['2025-12-30', '2025-12-30', '2025-12-29']);
   });
 
+  test('after the date has gone back to today, choosing the same earlier date asks again', async ({ phone, budget }) => {
+    await phone.fillEntry({ kind: 'Expense', amount: 60, choice: 'храна', date: '2025-12-30' });
+    await phone.saveAnsweringOlderYear('save');
+    await phone.laterBy(11 * MIN);
+    await phone.comeBackToApp();
+    await expect(phone.toast()).toHaveText('Date is back to today');
+    await phone.fillEntry({ amount: 12, choice: 'ток', date: '2025-12-30' });
+    expect(await phone.saveAnsweringOlderYear('save')).toBe('saved');
+    expect(budget.expenses().map((e) => e.date)).toEqual(['2025-12-30', '2025-12-30']);
+  });
+
+  test('the Save button and the duplicate question name the year', async ({ phone }) => {
+    await phone.fillEntry({ kind: 'Expense', amount: 60, choice: 'храна', date: '2025-12-30' });
+    await phone.saveAnsweringOlderYear('save');
+    await phone.fillEntry({ amount: 60, choice: 'храна' }); // the date stays
+    await expect(phone.saveButton()).toHaveText('Save 60 € · храна · Dec 30 2025');
+    await phone.saveButton().click();
+    await expect(phone.duplicateQuestion()).toContainText('Dec 30 2025');
+  });
+
   test('this year’s dates never ask', async ({ phone, budget }) => {
     await phone.fillEntry({ kind: 'Expense', amount: 5, choice: 'храна', date: '2026-01-01' });
     expect(await phone.saveEntry()).toBe('saved');
@@ -274,6 +294,11 @@ test.describe('a date in an earlier year', () => {
       await phone.closeSheet();
       expect(await phone.moveEntryAnsweringOlderYear({ category: 'храна' }, '2025-12-30', 'save')).toBe('Entry updated.');
       expect(budget.expenses()[0].date).toBe('2025-12-30');
+    });
+
+    test('a typed date after today is saved as today', async ({ phone, budget }) => {
+      expect(await phone.editEntry({ category: 'храна' }, { date: '2026-04-02' })).toBe('Entry updated.');
+      expect(budget.expenses()[0].date).toBe('2026-03-18');
     });
 
     test('other changes, or a date this year, don’t ask', async ({ phone, budget }) => {

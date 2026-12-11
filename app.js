@@ -83,10 +83,11 @@
     const wd = new Date(y, m - 1, d).toLocaleDateString(I.lang === 'en' ? 'en-US' : 'bg-BG', { weekday: 'short' }).replace('.', '');
     return cap(wd) + ', ' + base + yr;
   };
-  // In the Save button and messages: "today" / "Aug 12".
+  // In the Save button and messages: "today" / "Aug 12" / "Jul 4 2019" (another year).
   const shortDate = (iso) => {
-    const [, m, d] = iso.split('-').map(Number);
-    return I.lang === 'en' ? MONTHS_SHORT[m - 1] + ' ' + d : d + ' ' + MONTHS_SHORT[m - 1];
+    const [y, m, d] = iso.split('-').map(Number);
+    const yr = y !== new Date().getFullYear() ? ' ' + y : '';
+    return (I.lang === 'en' ? MONTHS_SHORT[m - 1] + ' ' + d : d + ' ' + MONTHS_SHORT[m - 1]) + yr;
   };
   const dayShort = (iso) => (iso === todayIso() ? t('todayLower') : shortDate(iso));
   const parseAmount = (s) => Number(String(s).replace(/\s/g, '').replace(',', '.')) || 0;
@@ -201,18 +202,30 @@
     try { await backend.signIn(); return true; } catch (e) { toast(e.message); return false; }
   }
 
-  async function refresh(opts) {
-    if (!backend.hasSheet) return;
-    if (!navigator.onLine || !backend.signedIn) { renderSync(); return; }
+  // One read of the file at a time: a second call while it runs gets the same one (all years are a big read).
+  // A read of a file that's no longer the connected one is dropped. Resolves to how many waiting entries it sent.
+  let refreshRun = null;
+  function refresh(opts) {
+    const quiet = !!(opts && opts.quiet);
+    if (refreshRun && refreshRun.id === backend.sheetId) { if (!quiet) refreshRun.full = true; return refreshRun.done; }
+    const run = { id: backend.sheetId, full: !quiet };
+    run.done = readSheet(run).finally(() => { if (refreshRun === run) refreshRun = null; });
+    refreshRun = run;
+    return run.done;
+  }
+  async function readSheet(run) {
+    if (!backend.hasSheet) return 0;
+    if (!navigator.onLine || !backend.signedIn) { renderSync(); return 0; }
     try {
       const d = await backend.loadAll({ balance: true });
-      if (d.oldLayout) { markLayout(false); render(); return; }
+      if (backend.sheetId !== run.id) return 0; // another file was picked meanwhile
+      if (d.oldLayout) { markLayout(false); render(); return 0; }
       markLayout(true);
       keepSheet(d); staleReport();
-      if (!(opts && opts.quiet)) render();
+      if (run.full) render();
       else { renderSubtitle(); if (S.view === 'recent' && !S.editing) renderMain(); }
-      await flush();
-    } catch (e) { handleError(e); }
+      return (await flush()) || 0;
+    } catch (e) { if (backend.sheetId === run.id) handleError(e); return 0; }
   }
 
   // Another sheet (or signed out): nothing from the old one may show under the new name.
@@ -429,13 +442,13 @@
   function checkKeptDate() {
     const today = todayIso();
     if (S.datePicked && Date.now() - lastUse >= KEEP_DATE_MS) {
-      S.date = today; S.datePicked = false; S.keepCat = false;
+      S.date = today; S.datePicked = false; S.keepCat = false; S.olderOk = null;
       if (S.view === 'add') renderMain();
       toast(t('dateBack'), 3500); // replaces an Undo left over from 10 minutes ago (timers sleep with the screen)
       return;
     }
     if (S.keepCat && Date.now() - lastUse >= KEEP_DATE_MS) { S.keepCat = false; if (S.view === 'add') renderMain(); }
-    if (!S.datePicked && S.date !== today) { S.date = today; if (S.view === 'add') renderMain(); } // past midnight
+    if (!S.datePicked && S.date !== today) { S.date = today; S.olderOk = null; if (S.view === 'add') renderMain(); } // past midnight
   }
   setInterval(checkKeptDate, 5000);
 
@@ -783,6 +796,7 @@
   async function saveEdit(olderOk) {
     const e = S.editing;
     if (!(e.amount > 0)) { toast(t('enterAmount')); return; }
+    e.date = clampDate(e.date || S.editingOrig.date); // no dates after today (a typed date can pass the picker's limit)
     if (olderOk !== true && e.date !== S.editingOrig.date && yearOfIso(e.date) < thisYear()) {
       // The question takes the sheet's place for a moment; Cancel goes back to the form as it was.
       const edit = S.editing, orig = S.editingOrig;
@@ -1050,7 +1064,7 @@
       h('input', { type: 'checkbox', checked: S.settings[key], onchange: (e) => { S.settings[key] = e.target.checked; store.set(K('settings'), S.settings); if (key === 'modes' && !e.target.checked) S.mode = 'expense'; } }));
     wrap.append(h('section', { class: 'card', style: 'padding:4px 16px' },
       h('div', { class: 'setting' },
-        h('span', { class: 'mid' }, h('span', { class: 't' }, t('categories')), h('span', { class: 'tiny muted' }, t('catsFrom', { n: S.lists ? S.lists.cats.length : 0 }))),
+        h('span', { class: 'mid' }, h('span', { class: 't' }, t('categories')), h('span', { class: 'tiny muted' }, t('catsFrom', { n: activeCats().length }))),
         h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;height:36px;padding:0 12px', onclick: async () => { if (demo || (await ensureSignedIn())) { await refresh(); toast(t('refreshed')); } } }, t('refresh'))),
       toggle('quick', t('quickT'), t('quickD')),
       toggle('modes', t('modesT'), t('modesD')),
