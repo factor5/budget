@@ -1,6 +1,8 @@
 # Spec: Catching up on old expenses
 
 Status: agreed, 2026-11-28. Roadmap item: **Faster entry → Catching up on old expenses**.
+Changed by [one file for all years](one-file-all-years.md) (2026-12-11): any past date can be entered, and a date
+before this year asks first (**Това е за 2025. Да запиша ли?**), once per chosen date.
 
 ## Why
 
@@ -42,8 +44,8 @@ Today that is slow and error-prone:
 ### Limits
 
 - No date after today.
-- No date before **1 January of the sheet's year** (the year of its entries, or this year for an empty sheet),
-  and none after 31 December of it, so nothing lands in the wrong year's file.
+- Any past date. A date before this year asks first; see [Older dates](one-file-all-years.md#older-dates).
+  (Was: no date before 1 January of the sheet's year, since every year had its own file.)
 - At a limit the arrow is disabled and the calendar won't go further.
 
 ### Keep the category

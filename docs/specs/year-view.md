@@ -1,6 +1,10 @@
 # Spec: Year view
 
 Status: agreed, 2026-12-02. Roadmap item: **Seeing where the money goes → Year view**.
+Changed by [one file for all years](one-file-all-years.md) (2026-12-11): last year comes from the **same file**, so
+there is no last year's file to pick. **Without last year** and **Last year's file** below no longer apply: the marks
+and the comparison show when the file has entries for last year, and are simply left out when it has none (no hint,
+no Настройки button). The year is the calendar year.
 
 ## Why
 
