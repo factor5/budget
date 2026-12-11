@@ -591,8 +591,8 @@
 
     // The date, right under the amount: ‹ date ›. Amber when it isn't today.
     S.date = clampDate(S.date);
-    const lim = { max: todayIso() };
-    const dateInput = h('input', { type: 'date', value: S.date, max: lim.max, tabindex: '-1', 'aria-hidden': 'true', onchange: (e) => setDate(e.target.value) });
+    const maxDate = todayIso();
+    const dateInput = h('input', { type: 'date', value: S.date, max: maxDate, tabindex: '-1', 'aria-hidden': 'true', onchange: (e) => setDate(e.target.value) });
     const dateBtn = h('div', { class: 'date-pick', role: 'button', tabindex: '0', 'aria-label': t('date') + ': ' + dateLine(S.date),
       onclick: () => openPicker(dateInput),
       onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openPicker(dateInput); } } },
@@ -600,7 +600,7 @@
     kids.push(h('section', { class: 'dateline' + (S.date !== todayIso() ? ' past' : ''), 'aria-label': t('date') },
       h('button', { type: 'button', class: 'day-step', 'aria-label': t('prevDay'), onclick: () => setDate(addDays(S.date, -1)) }, svg(ICON.left)),
       dateBtn,
-      h('button', { type: 'button', class: 'day-step', 'aria-label': t('nextDay'), disabled: S.date >= lim.max, onclick: () => setDate(addDays(S.date, 1)) }, svg(ICON.right))));
+      h('button', { type: 'button', class: 'day-step', 'aria-label': t('nextDay'), disabled: S.date >= maxDate, onclick: () => setDate(addDays(S.date, 1)) }, svg(ICON.right))));
 
     kids.push(h('section', { class: 'block', 'aria-label': t('category') },
       h('div', { class: 'block-head' },
@@ -665,7 +665,8 @@
         navigator.onLine ? h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;padding:0 12px', onclick: async () => { if (await ensureSignedIn()) flush(); } }, t('send')) : null));
     }
     const all = recentAll();
-    const { year, lastMonth } = recentYear();
+    // The month choices are this year's; search and the category filter cover every year.
+    const year = thisYear(), lastMonth = new Date().getMonth() + 1;
     const rm = S.recentMonth || 0, rc = S.recentCat || '';
     const setMonth = (m) => { S.recentMonth = m; S.recentShown = PAGE; render(); };
     const monthSel = h('select', { class: 'input', 'aria-label': t('month'), onchange: (ev) => setMonth(Number(ev.target.value)) },
@@ -706,8 +707,6 @@
     return S.queue.filter((q) => q.kind === 'expense').map((q) => Object.assign({ pending: true }, q.entry))
       .concat(S.entries.slice().sort((a, b) => (b.date === a.date ? b.row - a.row : b.date < a.date ? -1 : 1)));
   }
-  // The month choices are this year's; search and the category filter cover every year.
-  function recentYear() { return { year: thisYear(), lastMonth: new Date().getMonth() + 1 }; }
   // The list under the filters. Redrawn on its own while typing, so the search box keeps focus.
   function fillRecentList(box, all, year, lastMonth) {
     const rm = S.recentMonth || 0, rc = S.recentCat || '';
@@ -891,20 +890,20 @@
     const gen = reportGen;
     reportLoading = (async () => {
       S.reportError = null;
-      const [cur] = await Promise.allSettled([backend.loadAll({ balance: true })]);
-      if (gen !== reportGen) { /* something changed meanwhile: the next showing reads again */ } else if (cur.status === 'fulfilled' && cur.value.oldLayout) {
-        markLayout(false);
-      } else if (cur.status === 'fulfilled') {
-        markLayout(true);
-        keepSheet(cur.value);
-        S.balFresh = true; S.reportBlocked = null;
-      } else {
-        const e = cur.reason || {};
-        if (e.code === 'offline') S.reportBlocked = 'offline';
-        else if (e.code === 'needs-sign-in') S.reportBlocked = 'signin';
-        else S.reportError = e.message || t('somethingWrong');
+      let data;
+      try { data = await backend.loadAll({ balance: true }); } catch (e) {
+        if (gen !== reportGen) return; // something changed meanwhile: the next showing reads again
+        if (e && e.code === 'offline') S.reportBlocked = 'offline';
+        else if (e && e.code === 'needs-sign-in') S.reportBlocked = 'signin';
+        else S.reportError = (e && e.message) || t('somethingWrong');
         renderSync();
+        return;
       }
+      if (gen !== reportGen) return;
+      if (data.oldLayout) { markLayout(false); return; }
+      markLayout(true);
+      keepSheet(data);
+      S.balFresh = true; S.reportBlocked = null;
     })().finally(() => { reportLoading = null; renderSubtitle(); if (S.view === 'month') renderMain(); });
     return reportLoading;
   }
