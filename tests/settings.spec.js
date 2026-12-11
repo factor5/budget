@@ -51,6 +51,9 @@ test.describe('retired categories and cars', () => {
   test('are not offered on New, not even as a frequent choice', async ({ phone }) => {
     await phone.goTo('new');
     expect(await phone.quickCategories()).toEqual(['гориво', 'храна', 'ток']); // every active one: no More…
+    await phone.goTo('settings');
+    await expect(phone.screen()).toContainText('3 from the Категории tab'); // ипотека not counted
+    await phone.goTo('new');
     await phone.fillEntry({ choice: 'гориво' });
     expect((await phone.carChoices()).map((c) => c.car)).toEqual(['ML']);
   });
