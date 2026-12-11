@@ -194,7 +194,7 @@ Offline works as today, with every year kept on the phone. One person, one phone
 |---|---|---|
 | older year question | Това е за {year}. Да запиша ли? | This is for {year}. Save it? |
 | save / cancel | Запиши / Отказ | Save / Cancel |
-| old layout picked | Това е годишен файл (старият формат). Избери общия файл. | This is a yearly file (the old layout). Pick the file for all years. |
+| old layout picked | Това е годишен файл (старият формат). Изберете общия файл. | This is a yearly file (the old layout). Pick the file for all years. |
 | pick the sheet (`pickYear`, `stepPick`) | Изберете таблицата за всички години. | Pick the sheet for all years. |
 
 ## Demo
