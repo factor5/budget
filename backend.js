@@ -59,13 +59,11 @@
   const isoOf = (v) => (typeof v === 'number' ? serialToIso(v) : String(v));
   const retired = (v) => String(v == null ? '' : v).trim().toLowerCase() === 'не';
 
-  // cats: every category, retired ones too (old entries keep theirs); cars: active ones; allCars: retired too.
+  // cats: every category, retired ones too (old entries keep theirs); cars: active ones.
   function parseLists(cats, cars, inc, inv) {
-    const carRows = cars.filter((r) => r[0]);
     return {
       cats: cats.filter((r) => r[0]).map((r) => ({ name: String(r[0]), group: String(r[1] || 'Други'), active: !retired(r[3]) })),
-      cars: carRows.filter((r) => !retired(r[1])).map((r) => String(r[0])),
-      allCars: carRows.map((r) => String(r[0])),
+      cars: cars.filter((r) => r[0] && !retired(r[1])).map((r) => String(r[0])),
       incomeSources: inc.map((r) => r[0]).filter(Boolean).map(String),
       investTypes: inv.map((r) => r[0]).filter(Boolean).map(String),
     };
@@ -407,7 +405,7 @@
       await this.wait();
       return {
         cats: DEMO_CATS.map(([name, group]) => ({ name, group, active: true })).concat(DEMO_RETIRED.map(([name, group]) => ({ name, group, active: false }))),
-        cars: ['ML', 'Тойота'], allCars: ['ML', 'Тойота', 'А4'],
+        cars: ['ML', 'Тойота'],
         incomeSources: ['Свилен заплата', 'Деси заплата', 'бонуси', 'болнични', 'подаръци', 'други'],
         investTypes: ['Акции/Фондове', 'Земя', 'Злато', 'Кеш'],
       };
