@@ -336,6 +336,13 @@ class Phone {
     };
   }
 
+  /** What the open edit sheet offers: { categories, cars }, without the empty choice (no car list: []). */
+  async editChoices() {
+    const d = this.editSheet();
+    const options = async (name) => { const sel = d.getByRole('combobox', { name }); return (await sel.count()) ? sel.evaluate((s) => [...s.options].filter((o) => o.value).map((o) => o.text.trim())) : []; };
+    return { categories: await options('Category'), cars: await options('Car') };
+  }
+
   /** Changes an entry on Recent. Returns the message shown afterwards. */
   async editEntry(which, changes) {
     await this.openEntry(which);
@@ -446,6 +453,12 @@ class Phone {
 
   /** The message shown instead of the screens while the phone is on a yearly file, with its Change sheet button. */
   oldLayoutMessage() { return this.screen().getByRole('alert').filter({ hasText: 'This is a yearly file (the old layout).' }); }
+
+  /** Taps Change sheet on the old-layout message and picks this file. */
+  async changeSheetFromOldLayoutMessage(fileTitle) {
+    await this.oldLayoutMessage().getByRole('button', { name: 'Change sheet' }).click();
+    await this.pickInGooglePicker(fileTitle);
+  }
 
   /** The "This is for 2025. Save it?" question before saving a date in an earlier year. */
   olderYearQuestion() { return this.page.getByRole('dialog').filter({ hasText: /This is for \d{4}\. Save it\?/ }); }

@@ -62,10 +62,47 @@ test.describe('first run', () => {
     await expect(phone.screen()).toContainText('Connect your sheet');
   });
 
+  test('a yearly file (the old layout) is refused', async ({ newPhone, google }) => {
+    createBudget(google, 'budget 2025 (new format)', { layout: 'yearly' });
+    const phone = await newPhone({ connect: false });
+    await phone.screen().getByRole('button', { name: 'Sign in and pick a sheet' }).click();
+    await phone.pickInGooglePicker('budget 2025 (new format)');
+    await phone.expectToast('This is a yearly file (the old layout). Pick the file for all years.');
+    await expect(phone.screen()).toContainText('Connect your sheet');
+  });
+
   test('connecting needs internet', async ({ newPhone }) => {
     const phone = await newPhone({ connect: false });
     await phone.goOffline();
     await phone.screen().getByRole('button', { name: 'Sign in and pick a sheet' }).click();
     await phone.expectToast('No internet.');
+  });
+});
+
+// docs/specs/one-file-all-years.md, "The old layout": a phone still on a yearly file after the update.
+test.describe('still on a yearly file after the update', () => {
+  test('waiting entries are not sent to it; they go to the file for all years once it is picked', async ({ phone, budget, google }) => {
+    const yearly = createBudget(google, 'budget 2026 (new format)', { layout: 'yearly' });
+    google.failAllRequests(503, 'Service unavailable'); // the entry waits on the phone
+    await phone.addExpense({ amount: 40, category: 'храна' });
+    await phone.connectedBeforeUpdate(yearly);
+    google.stopFailing();
+    await phone.goOffline(); await phone.goOnline(); // back online: the app tries to send
+    await expect(phone.oldLayoutMessage()).toBeVisible();
+    await expect(phone.statusBadge()).toHaveText('1 waiting');
+    expect(yearly.expenses()).toEqual([]);
+
+    await phone.changeSheetFromOldLayoutMessage(budget.title);
+    await phone.waitUntilSynced();
+    await expect(phone.oldLayoutMessage()).toHaveCount(0);
+    expect(budget.expenses()).toEqual([expect.objectContaining({ amount: 40, category: 'храна' })]);
+    expect(yearly.expenses()).toEqual([]);
+  });
+
+  test('a phone that opens on one shows the message instead of the screens', async ({ phone, google }) => {
+    const yearly = createBudget(google, 'budget 2026 (new format)', { layout: 'yearly' });
+    await phone.connectedBeforeUpdate(yearly);
+    await expect(phone.oldLayoutMessage()).toBeVisible();
+    await expect(phone.oldLayoutMessage().getByRole('button', { name: 'Change sheet' })).toBeVisible();
   });
 });

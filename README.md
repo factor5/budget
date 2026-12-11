@@ -1,6 +1,6 @@
 # Разходи: expense app for your budget sheets
 
-A small web app you install on your Android phone. It writes each expense, income or investment deposit straight into your yearly Google Sheet ("budget 2026 (new format)" and later years made from "budget template 2027").
+A small web app you install on your Android phone. It writes each expense, income or investment deposit straight into your budget Google Sheet: one file that holds every year ("budget all years", made from "budget template all years").
 
 - No server of its own: the app runs in the phone's browser and talks to Google directly with your account.
 - It only sees the files you pick inside the app, not the rest of your Drive.
@@ -65,7 +65,7 @@ These values are not secret. Google only accepts them from your own web address,
 1. On the phone, open `https://YOUR-GITHUB-NAME.github.io/razhodi/` in **Chrome**.
 2. Tap **Влез и избери таблица**. Sign in with Google and allow access.
    Google may say the app isn't verified: tap **Continue**. That's expected for a personal app that only you use.
-3. In the file picker choose **budget 2026 (new format)**. The categories load from its Категории tab.
+3. In the file picker choose **budget all years**. The categories load from its Категории tab. A yearly file from before (the old layout, with no year in Баланс!B1) is refused.
 4. Install: Chrome menu **⋮ → Install app** (or **Add to Home screen**), or **Настройки → Инсталирай на телефона** in the app. The app now has its own icon and opens full screen.
 
 Done. Add an expense: type the amount, tap a category, tap **Запиши**.
@@ -79,21 +79,20 @@ Done. Add an expense: type the amount, tap a category, tap **Запиши**.
 | Разход (expense) | new row in **Записи**: Дата, Сума, Категория, Кола, Еднократен, Бележка |
 | Приход (income) | new row in **Приходи**: Дата, Сума, Източник, Бележка |
 | Вноска (investment deposit) | new row in **Инвестиции**: Дата, Сума, Тип, Бележка |
-| Category buttons and lists | read from **Категории** (categories, cars, income sources, investment types) |
-| Отчет screen (Месец and Година) | calculated on the phone from **Записи**, **Приходи**, **Инвестиции** and the groups in **Категории**; Година also from last year's file. **Баланс** is only read to check it agrees |
+| Category buttons and lists | read from **Категории**: categories with their group, вид and an Активна mark (**не** = retired), cars (also with a mark), income sources, investment types |
+| Отчет screen (Месец and Година) | calculated on the phone from **Записи**, **Приходи**, **Инвестиции** and the groups in **Категории**, by year and month. **Баланс** is only read to check it agrees, for the year in its cell **B1** |
 | Последни screen: edit / delete | changes or deletes that row in **Записи** |
 
-Change a category, car or income source in the **Категории** tab, then tap **Настройки → Обнови**. The app follows the sheet.
+Change a category, car or income source in the **Категории** tab, then tap **Настройки → Обнови**. The app follows the sheet. A category or car you no longer use gets **не** in its Активна column: it's no longer offered on **Нов**, but old entries keep it, also when edited, and Последни's filter still finds it.
 
-## New year
-
-On 1 January: **Настройки → Нова година от шаблона**, pick **budget template 2027**. The app copies it as **budget 2027** in your Drive and switches to it. Fill in the start-of-year values on Инвестиции and Имущество in the sheet.
+The file holds every year, so there's nothing to do on 1 January in the app. In the sheet, pick the year in **Баланс!B1** to see that year's Баланс, Разходи and Инвестиции summary.
 
 ## Good to know
 
 - **Signing in again.** Google's sign-in lasts an hour. When it has run out or is nearly over, your first tap after opening or coming back to the app opens a short Google window that closes by itself, and the tap still does its job. If you close that window, the "Влез" button shows at the top right: tap it, or the next save asks again.
-- **Entering old expenses.** Under the amount, tap the date (or ‹ ›) to pick the day. It turns amber and stays for the next entries until you leave the Нов screen alone for 10 minutes. **Задръж** next to Категория keeps the category too, so you only type amounts. If the same amount and category is already on that day, the app asks before saving it again.
-- **Отчет.** **Месец** shows one month's statement; pick the month in the menu. **Година** shows a bar per month (one-off spending in amber on top), the average of finished months, and last year's same month as a line on each bar. Tap a bar to open that month. Every expense counts: one whose category is empty or not in Категории shows under **Непозната категория**, with a note. If the sheet's Баланс shows different numbers for a month, a quiet note says where. Last year's file is set by itself at **Нова година от шаблона**, or pick it in **Настройки → Избери файл за миналата година**.
+- **Entering old expenses.** Under the amount, tap the date (or ‹ ›) to pick the day. Any past date works; for a date in an earlier year the app asks first (**Това е за 2025. Да запиша ли?**), once per chosen date. It turns amber and stays for the next entries until you leave the Нов screen alone for 10 minutes. **Задръж** next to Категория keeps the category too, so you only type amounts. If the same amount and category is already on that day, the app asks before saving it again.
+- **Отчет.** **Месец** shows one month's statement; pick the month in the menu. **Година** shows a bar per month (one-off spending in amber on top), the average of finished months, and last year's same month as a line on each bar. Tap a bar to open that month. Every expense counts: one whose category is empty or not in Категории shows under **Непозната категория**, with a note. If the sheet's Баланс shows different numbers for a month of the year in B1, a quiet note says where. Last year comes from the same file.
+- **Search** on **Последни** looks through every year's notes and cars, also offline.
 - **Offline.** Отчет works fully offline from the entries kept on the phone, waiting entries included; entries from another phone appear after the next refresh. Entries saved without internet show as waiting (top right and on **Последни**). They are sent automatically when the phone is back online, or when you tap the waiting badge.
 - **Sign-in stops working after 7 days?** Apps in Google's "Testing" mode can ask you to sign in again weekly. To avoid it: **OAuth consent screen → Publish app**. Because the app only asks for access to files you pick, Google doesn't require a review.
 - **Language.** **Настройки → Език** switches the app between Bulgarian and English. Category names stay as they are in the sheet.

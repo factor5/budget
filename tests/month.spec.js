@@ -233,14 +233,23 @@ test.describe('in January', () => {
   });
 });
 
-test('a past year’s file divides the average by 12', async ({ newPhone, google }) => {
-  const old = createBudget(google, 'budget 2025');
-  old.addExpense({ date: '2025-03-10', amount: 1200, category: 'храна' }).addExpense({ date: '2025-12-10', amount: 600, category: 'храна' });
-  const phone = await newPhone({ sheet: 'budget 2025' });
+// docs/specs/one-file-all-years.md, "Self-check against Баланс": whichever year Баланс!B1 shows is compared.
+test('the self-check compares the year Баланс!B1 shows, and names it', async ({ phone, budget }) => {
+  budget.addExpense({ date: '2025-03-10', amount: 1200, category: 'храна' }).addExpense({ date: '2026-03-02', amount: 200, category: 'храна' })
+    .showYear(2025).setMonth(3, { spending: 1000 });
   await phone.goTo('month');
-  expect(await phone.title()).toBe('Report 2025');
-  expect(await phone.monthChoices()).toHaveLength(12);
-  expect((await phone.monthSummary()).groups[0]).toEqual({ group: 'Food', amount: 1200, average: 150 });
+  await expect(phone.reportNotes()).toHaveText(["The sheet's Баланс differs for March 2025: 1,000 € there, 1,200 € here."]);
+  expect((await phone.monthSummary()).spending).toBe(200); // Month still shows this year
+});
+
+test.describe('in January, with Баланс!B1 still on last year', () => {
+  test.use({ now: '2026-01-20T10:00:00+02:00' });
+
+  test('there is no note', async ({ phone, budget }) => {
+    budget.addExpense({ date: '2025-12-10', amount: 300, category: 'храна' }).addExpense({ date: '2026-01-05', amount: 40, category: 'храна' }).showYear(2025);
+    await monthOnceRead(phone, { spending: 40 });
+    await expect(phone.reportNotes()).toHaveCount(0);
+  });
 });
 
 test('a lasting Google error does not make the app ask Google over and over', async ({ phone, google }) => {
@@ -264,8 +273,8 @@ test('after changing sheet, Month never shows the old sheet’s numbers, even wh
   await expect(phone.screen().getByRole('region', { name: 'Month summary' })).toHaveCount(0);
 });
 
-test('an expense dated in another year counts in its month, as Баланс counts it', async ({ phone, budget }) => {
+test('an expense dated in another year counts in that year, not in this year’s month', async ({ phone, budget }) => {
   budget.addExpense({ date: '2026-03-02', amount: 200, category: 'храна' }).addExpense({ date: '2025-03-30', amount: 50, category: 'храна' });
-  await monthOnceRead(phone, { spending: 250 });
+  await monthOnceRead(phone, { spending: 200 });
   await expect(phone.reportNotes()).toHaveCount(0);
 });

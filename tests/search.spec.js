@@ -191,7 +191,7 @@ test('in Bulgarian', async ({ newPhone }) => {
   await expect(phone.screen().getByRole('combobox', { name: 'Категория' }).locator('option').first()).toHaveText('Всички');
   await phone.searchBox().pressSequentially('гуми');
   await expect(phone.screen()).toContainText('Нищо не съвпада с „гуми“.');
-  expect(await phone.screen().getByRole('combobox', { name: 'Месец' }).evaluate((s) => s.options[s.selectedIndex].text)).toBe('Цялата година');
+  expect(await phone.screen().getByRole('combobox', { name: 'Месец' }).evaluate((s) => s.options[s.selectedIndex].text)).toBe('Всички години');
 });
 
 test('a long result is drawn 200 at a time; the summary counts them all and a day is never split', async ({ phone, budget }) => {

@@ -66,7 +66,7 @@ test('a one-off expense is marked in the sheet', async ({ phone, budget }) => {
 - Start the sheet with data: `test.use({ budgetOptions: { expenses: [...], income: [...], deposits: [...] } })`, or call
   `budget.addExpense(...)` and then `phone.refreshCategories()` (what Settings → Refresh does).
 - Something happening elsewhere: `budget.deleteExpense(...)` (another phone or the sheet itself),
-  `google.failNextRequest(503)`, `google.failReadsOf(file.id, 500)` (only that file's cells), `google.stopAnswering()` (no answer at all), `google.revokeAllTokens()`, `phone.goOffline()`, `phone.laterBy(ms)`.
+  `google.failNextRequest(503)`, `google.failReadsOf(file.id, 500)` (only that file's cells; its year cell alone still answers, so it can be picked), `google.stopAnswering()` (no answer at all), `google.revokeAllTokens()`, `phone.goOffline()`, `phone.laterBy(ms)`.
 - The Баланс tab follows the entries like the real sheet's formulas (and, like them, leaves unlisted categories out of Разходи). `budget.setMonth(3, {...})` makes it show other numbers, for the self-check.
 - A second phone: `const other = await newPhone();`.
 - If the driver lacks a step you need, add it to `support/phone.js` rather than tapping buttons in the spec.
