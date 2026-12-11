@@ -98,6 +98,7 @@ One file holds all years. Tabs and columns as today, except:
   again until the date changes or goes back to today.
 - The question is on the phone, so it works offline; the entry goes to the queue as usual.
 - Changing an entry's date to an older year in the edit sheet asks the same way.
+- The edit sheet also takes no date after today, like Нов: a later date typed there is saved as today.
 
 ### Retired categories and cars
 
@@ -248,6 +249,8 @@ without Google.
 | `tools/merge/` | The merge logic, its checks and their tests. |
 | `tests/support/budget.js`, `tests/support/fake-google/` | The template's layout, several years in one file. |
 | `docs/specs/search.md` | Every year is searched. |
+| `docs/specs/catch-up-entry.md` | Any past date, with the older-year question. |
+| `docs/specs/year-view.md` | Last year from the same file; no last year's file. |
 | `docs/specs/report-from-entries.md` | A note that counting by month only and last year's file are replaced by step 2. |
 | `README.md` | The sheet layout, New year section removed, Good to know. |
 | `ROADMAP.md` | Tick the item and move it to Done. |
