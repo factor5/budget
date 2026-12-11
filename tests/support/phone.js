@@ -434,11 +434,50 @@ class Phone {
 
   /* ---------- Settings ---------- */
 
-  /** Settings → Choose last year's file, then pick it in Google's file picker. */
-  async chooseLastYear(fileTitle) {
-    await this.goTo('settings');
-    await this.screen().getByRole('button', { name: "Choose last year's file" }).click();
-    await this.pickInGooglePicker(fileTitle);
+  /**
+   * The phone was connected to this file by an app version from before one file held every year (a yearly file
+   * that version accepted), and the app has just been updated: as that version kept it, then the app opens again.
+   */
+  async connectedBeforeUpdate(file) {
+    const sheet = { id: file.id, name: file.title, sheetIds: Object.fromEntries(file.s.tabs.map((t) => [t.title, t.sheetId])) };
+    await this.page.evaluate((v) => localStorage.setItem('g.sheet', JSON.stringify(v)), sheet);
+    await this.reload();
+  }
+
+  /** The message shown instead of the screens while the phone is on a yearly file, with its Change sheet button. */
+  oldLayoutMessage() { return this.screen().getByRole('alert').filter({ hasText: 'This is a yearly file (the old layout).' }); }
+
+  /** The "This is for 2025. Save it?" question before saving a date in an earlier year. */
+  olderYearQuestion() { return this.page.getByRole('dialog').filter({ hasText: /This is for \d{4}\. Save it\?/ }); }
+
+  /** Taps Save on the form as it is and answers the older-year question. Returns 'saved', 'kept' or 'cancelled'. */
+  async saveAnsweringOlderYear(answer) {
+    await expect(this.saveButton()).toBeEnabled();
+    await this.dismissToast();
+    await this.saveButton().click();
+    await this.answerOlderYear(answer);
+    if (answer !== 'save') return 'cancelled';
+    await expect(this.toast()).toHaveText(/^(Saved: |Kept on the phone: )/);
+    return (await this.toast().textContent()).startsWith('Saved') ? 'saved' : 'kept';
+  }
+
+  /** Changes an entry's date on Recent to an earlier year and answers the question. Returns the message, or null. */
+  async moveEntryAnsweringOlderYear(which, date, answer) {
+    await this.openEntry(which);
+    const d = this.editSheet();
+    await d.getByLabel('Date').fill(date);
+    await this.dismissToast();
+    await d.getByRole('button', { name: 'Save changes' }).click();
+    await this.answerOlderYear(answer);
+    if (answer !== 'save') { await expect(this.editSheet()).toBeVisible(); return null; }
+    return this.nextToast();
+  }
+
+  /** Answers the older-year question: 'save' or 'cancel'. */
+  async answerOlderYear(answer) {
+    await expect(this.olderYearQuestion()).toBeVisible();
+    await this.olderYearQuestion().getByRole('button', { name: answer === 'save' ? 'Save' : 'Cancel', exact: true }).click();
+    await expect(this.olderYearQuestion()).toBeHidden();
   }
 
   /** The app version at the foot of Settings, as a number. */

@@ -1,9 +1,9 @@
-// What every spec gets: a fake Google account with this year's budget file in it, and a phone.
+// What every spec gets: a fake Google account with the budget file for all years in it, and a phone.
 //
 //   test('…', async ({ phone, budget, google, newPhone }) => { … })
 //
 //   google   – the fake Google (Drive, sign-in, Sheets API) shared by all phones in the test
-//   budget   – "budget 2026 (new format)" in that Drive (tests/support/budget.js)
+//   budget   – "budget all years" in that Drive (tests/support/budget.js)
 //   phone    – the app opened on a phone, signed in and connected to the budget
 //   newPhone – opens the app on another phone. Options: connect: false (stop before connecting),
 //              demo: true, english: false (keep the Bulgarian default), googleSetUp: false (config.js not filled in)
@@ -23,7 +23,7 @@ const test = base.test.extend({
   google: async ({}, use) => { await use(new FakeGoogle()); },
 
   budget: async ({ google, budgetOptions }, use) => {
-    await use(createBudget(google, 'budget 2026 (new format)', budgetOptions));
+    await use(createBudget(google, 'budget all years', budgetOptions));
   },
 
   newPhone: async ({ browser, context, google, budget, now }, use, testInfo) => {

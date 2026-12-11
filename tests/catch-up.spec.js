@@ -88,13 +88,15 @@ test.describe('the date line', () => {
     await expect(phone.nextDayButton()).toBeDisabled();
   });
 
-  test('stops at 1 January of the sheet\'s year', async ({ phone }) => {
-    await phone.pickDate('2026-01-02');
+  test('goes back past 1 January into last year, with the year shown', async ({ phone }) => {
+    await phone.pickDate('2026-01-01');
+    await expect(phone.previousDayButton()).toBeEnabled();
     await phone.previousDayButton().click();
-    expect((await phone.dateShown()).value).toBe('2026-01-01');
-    await expect(phone.previousDayButton()).toBeDisabled();
-    await phone.pickDate('2025-12-20'); // typed into the calendar anyway
-    expect((await phone.dateShown()).value).toBe('2026-01-01');
+    expect(await phone.dateShown()).toEqual({ text: 'Wed, Dec 31 2025', notToday: true, value: '2025-12-31' });
+    await phone.pickDate('2019-07-04'); // any past date
+    expect((await phone.dateShown()).value).toBe('2019-07-04');
+    await phone.pickDate('2026-04-01'); // never after today
+    expect((await phone.dateShown()).value).toBe('2026-03-18');
   });
 
   test('the date line is in Bulgarian by default', async ({ newPhone }) => {
@@ -205,5 +207,78 @@ test.describe('fits the screen', () => {
     await zero.click(); // not covered by Save
     await phone.typeAmount(5);
     expect(await phone.shownAmount()).toBe('5€');
+  });
+});
+
+// docs/specs/one-file-all-years.md, "Older dates": one file holds every year, so any past date can be saved,
+// after a question for a date in an earlier year.
+test.describe('a date in an earlier year', () => {
+  test('asks first; Save puts it in the file with its own date', async ({ phone, budget }) => {
+    await phone.fillEntry({ kind: 'Expense', amount: 60, choice: 'храна', date: '2025-12-30' });
+    expect(await phone.saveAnsweringOlderYear('save')).toBe('saved');
+    expect(budget.expenses()).toEqual([expect.objectContaining({ date: '2025-12-30', amount: 60, category: 'храна' })]);
+  });
+
+  test('the question names the year', async ({ phone }) => {
+    await phone.fillEntry({ kind: 'Expense', amount: 5, choice: 'храна', date: '2024-08-12' });
+    await phone.saveButton().click();
+    await expect(phone.olderYearQuestion()).toContainText('This is for 2024. Save it?');
+    await phone.answerOlderYear('cancel');
+  });
+
+  test('Cancel saves nothing and keeps the form', async ({ phone, budget }) => {
+    await phone.fillEntry({ kind: 'Expense', amount: 60, choice: 'храна', date: '2025-12-30', note: 'пазар' });
+    expect(await phone.saveAnsweringOlderYear('cancel')).toBe('cancelled');
+    expect(budget.expenses()).toEqual([]);
+    expect(await phone.form()).toMatchObject({ amount: '60', category: 'храна', note: 'пазар' });
+    expect((await phone.dateShown()).value).toBe('2025-12-30');
+  });
+
+  test('asked once per chosen date: the next saves on it don’t ask, another date asks again', async ({ phone, budget }) => {
+    await phone.fillEntry({ kind: 'Expense', amount: 60, choice: 'храна', date: '2025-12-30' });
+    await phone.saveAnsweringOlderYear('save');
+    await phone.fillEntry({ amount: 12, choice: 'ток' }); // the date stays
+    expect(await phone.saveEntry()).toBe('saved');
+    await phone.fillEntry({ amount: 8, choice: 'вода', date: '2025-12-29' });
+    expect(await phone.saveAnsweringOlderYear('save')).toBe('saved');
+    expect(budget.expenses().map((e) => e.date)).toEqual(['2025-12-30', '2025-12-30', '2025-12-29']);
+  });
+
+  test('this year’s dates never ask', async ({ phone, budget }) => {
+    await phone.fillEntry({ kind: 'Expense', amount: 5, choice: 'храна', date: '2026-01-01' });
+    expect(await phone.saveEntry()).toBe('saved');
+    expect(budget.expenses()[0].date).toBe('2026-01-01');
+  });
+
+  test('income asks too', async ({ phone, budget }) => {
+    await phone.fillEntry({ kind: 'Income', amount: 900, choice: 'бонуси', date: '2025-12-20' });
+    expect(await phone.saveAnsweringOlderYear('save')).toBe('saved');
+    expect(budget.income()).toEqual([expect.objectContaining({ date: '2025-12-20', amount: 900, source: 'бонуси' })]);
+  });
+
+  test('offline, it asks on the phone and the entry waits to be sent', async ({ phone, budget }) => {
+    await phone.goOffline();
+    await phone.fillEntry({ kind: 'Expense', amount: 60, choice: 'храна', date: '2025-12-30' });
+    expect(await phone.saveAnsweringOlderYear('save')).toBe('kept');
+    await phone.goOnline();
+    await expect.poll(() => budget.expenses().map((e) => e.date)).toEqual(['2025-12-30']);
+  });
+
+  test.describe('moving an entry', () => {
+    test.use({ budgetOptions: { expenses: [{ date: '2026-01-03', amount: 60, category: 'храна' }] } });
+
+    test('to an earlier year asks; Cancel goes back to the form, Save moves it', async ({ phone, budget }) => {
+      expect(await phone.moveEntryAnsweringOlderYear({ category: 'храна' }, '2025-12-30', 'cancel')).toBe(null);
+      expect((await phone.editEntryForm()).date).toBe('2025-12-30');
+      expect(budget.expenses()[0].date).toBe('2026-01-03');
+      await phone.closeSheet();
+      expect(await phone.moveEntryAnsweringOlderYear({ category: 'храна' }, '2025-12-30', 'save')).toBe('Entry updated.');
+      expect(budget.expenses()[0].date).toBe('2025-12-30');
+    });
+
+    test('other changes, or a date this year, don’t ask', async ({ phone, budget }) => {
+      expect(await phone.editEntry({ category: 'храна' }, { date: '2026-02-03', amount: 70 })).toBe('Entry updated.');
+      expect(budget.expenses()[0]).toMatchObject({ date: '2026-02-03', amount: 70 });
+    });
   });
 });

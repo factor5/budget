@@ -2,7 +2,7 @@
 const { test, expect } = require('./support/fixtures');
 const fs = require('fs');
 const path = require('path');
-const { createBudget, openBudget } = require('./support/budget');
+const { createBudget } = require('./support/budget');
 const { version } = require('../tools/sw-version');
 
 test.describe('lists from the Категории tab', () => {
@@ -112,7 +112,7 @@ test.describe('theme', () => {
   });
 });
 
-test.describe('sheets and years', () => {
+test.describe('sheets', () => {
   test('Change sheet switches to another file; new entries go there', async ({ phone, google, budget }) => {
     const other = createBudget(google, 'budget 2026 – вила', { expenses: [{ date: '2026-03-05', amount: 70, category: 'ток' }] });
     await phone.goTo('settings');
@@ -125,34 +125,16 @@ test.describe('sheets and years', () => {
     expect(budget.expenses()).toEqual([]);
   });
 
-  test('New year copies the template as next year’s budget and switches to it', async ({ phone, google, budget }) => {
-    createBudget(google, 'budget template 2027', { categories: { 'Храна': ['храна'], 'Дом': ['ток', 'газ'] } });
+  test('there are no year buttons: one file holds every year', async ({ phone }) => {
     await phone.goTo('settings');
-    await expect(phone.screen()).toContainText('copies the template as "budget 2027"');
-    await phone.screen().getByRole('button', { name: 'New year from template' }).click();
-    await phone.pickInGooglePicker('budget template 2027');
-    await phone.expectToast('Created and connected: budget 2027');
-
-    await phone.goTo('new');
-    expect(await phone.quickCategories()).toEqual(['храна', 'ток', 'газ']);
-    await phone.addExpense({ amount: 3, category: 'газ' });
-    expect(openBudget(google, 'budget 2027').expenses()).toEqual([expect.objectContaining({ amount: 3, category: 'газ' })]);
-    expect(openBudget(google, 'budget template 2027').expenses()).toEqual([]);
-    expect(budget.expenses()).toEqual([]);
-  });
-
-  test('from last year’s sheet, New year makes this year’s', async ({ newPhone, google }) => {
-    createBudget(google, 'budget 2025 (new format)');
-    createBudget(google, 'budget template');
-    const phone = await newPhone({ sheet: 'budget 2025 (new format)' });
-    await phone.goTo('settings');
-    await phone.screen().getByRole('button', { name: 'New year from template' }).click();
-    await phone.pickInGooglePicker('budget template');
-    await phone.expectToast('Created and connected: budget 2026');
+    await expect(phone.screen().getByRole('button', { name: 'Change sheet' })).toBeVisible();
+    await expect(phone.screen().getByRole('button', { name: /New year/ })).toHaveCount(0);
+    await expect(phone.screen().getByRole('button', { name: /last year/ })).toHaveCount(0);
+    await expect(phone.screen()).not.toContainText('Last year');
   });
 });
 
-test('Sign out forgets the sheet and ends Google access', async ({ phone, google }) => {
+test('Sign out forgets the sheet and ends Google access', async ({ phone, google, budget }) => {
   await phone.goTo('settings');
   await phone.screen().getByRole('button', { name: 'Sign out of Google' }).click();
   await phone.expectToast('Signed out.');
@@ -160,15 +142,13 @@ test('Sign out forgets the sheet and ends Google access', async ({ phone, google
   await expect(phone.screen()).toContainText('Connect your sheet');
   expect(google.hasValidAccess()).toBe(false);
 
-  await phone.connect('budget 2026 (new format)');
+  await phone.connect(budget.title);
   expect(google.signIns.map((s) => s.prompt)).toEqual(['consent', 'consent']);
 });
 
-test('Sign out leaves no entries on the phone, last year’s included', async ({ phone, google }) => {
-  const old = createBudget(google, 'budget 2025');
-  old.addExpense({ date: '2025-03-10', amount: 120, category: 'храна' });
-  await phone.chooseLastYear('budget 2025');
-  await phone.expectToast('Last year: budget 2025');
+test('Sign out leaves no entries on the phone, last year’s included', async ({ phone, budget }) => {
+  budget.addExpense({ date: '2025-03-10', amount: 120, category: 'храна' });
+  await phone.refreshCategories();
   await phone.goTo('month');
   await phone.showReport('Year');
   await expect.poll(async () => (await phone.yearSummary()).bars[2].lastYear).toBe(120);

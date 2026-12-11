@@ -16,7 +16,7 @@
   const DATE_FORMAT = { type: 'DATE', pattern: 'dd.mm.yyyy' };
   const serialToIso = (n) => new Date(EPOCH + Math.round(n) * 864e5).toISOString().slice(0, 10);
 
-  // Layout of the new-format budget file.
+  // Layout of the file for all years ("budget template all years", docs/specs/one-file-all-years.md).
   const L = {
     entries: 'Записи',
     income: 'Приходи',
@@ -39,23 +39,33 @@
     });
   }
 
-  // Баланс!A4:O21: rows 5–11 the month statement; column B is January. Read only to compare with the app's own numbers.
-  function parseBalance(rows) {
+  // Баланс!B1: the year Баланс shows. A yearly file (the old layout) has nothing there.
+  const YEAR_CELL = L.balance + '!B1';
+  const yearOf = (rows) => { const v = rows[0] && rows[0][0]; return typeof v === 'number' && v > 1900 ? v : null; };
+  // Баланс!A4:O21: rows 5–11 the month statement of the year in B1; column B is January.
+  // Read only to compare with the app's own numbers.
+  function parseBalance(rows, year) {
     const num = (r, c) => { const v = rows[r] && rows[r][c]; return typeof v === 'number' ? v : 0; };
     const months = [];
     for (let c = 1; c <= 12; c++) months.push({ income: num(1, c), spend: num(2, c), oneOff: num(3, c), invested: num(7, c) });
-    return { months };
+    return { year, months };
   }
 
-  const LIST_RANGES = [L.lists + '!A2:B41', L.lists + '!D2:D15', L.lists + '!F2:F20', L.lists + '!H2:H15'];
+  // Категории: A category, B group, C вид, D active mark ("не" = retired); F cars with the mark in G;
+  // I income sources; K investment types (the current year's lists, no mark).
+  const LIST_RANGES = [L.lists + '!A2:D101', L.lists + '!F2:G21', L.lists + '!I2:I15', L.lists + '!K2:K12'];
   const DATA_RANGES = [L.entries + '!A2:F', L.income + '!A2:D', L.invest + '!A2:D'];
   const blank = (v) => v === '' || v == null;
   const isoOf = (v) => (typeof v === 'number' ? serialToIso(v) : String(v));
+  const retired = (v) => String(v == null ? '' : v).trim().toLowerCase() === 'не';
 
+  // cats: every category, retired ones too (old entries keep theirs); cars: active ones; allCars: retired too.
   function parseLists(cats, cars, inc, inv) {
+    const carRows = cars.filter((r) => r[0]);
     return {
-      cats: cats.filter((r) => r[0]).map((r) => ({ name: String(r[0]), group: String(r[1] || 'Други') })),
-      cars: cars.map((r) => r[0]).filter(Boolean).map(String),
+      cats: cats.filter((r) => r[0]).map((r) => ({ name: String(r[0]), group: String(r[1] || 'Други'), active: !retired(r[3]) })),
+      cars: carRows.filter((r) => !retired(r[1])).map((r) => String(r[0])),
+      allCars: carRows.map((r) => String(r[0])),
       incomeSources: inc.map((r) => r[0]).filter(Boolean).map(String),
       investTypes: inv.map((r) => r[0]).filter(Boolean).map(String),
     };
@@ -88,8 +98,8 @@
       this.cfg = cfg || {};
       this.token = store.get('g.token', null);
       this.sheet = store.get('g.sheet', null);
-      this.lastYear = store.get('g.lastYear', null); // { id, name }: last year's file, for the year view
       this.consented = store.get('g.consented', false);
+      store.del('g.lastYear'); // last year's file, picked separately before one file held every year
       this.tokenClient = null;
       this.signingIn = null; // the open sign-in window, if any
       this.scriptsReady = null;
@@ -101,6 +111,7 @@
       return !!(c.CLIENT_ID && c.API_KEY && c.APP_ID) && !/PASTE_/.test(c.CLIENT_ID + c.API_KEY + c.APP_ID);
     }
     get hasSheet() { return !!(this.sheet && this.sheet.id); }
+    get sheetId() { return this.sheet ? this.sheet.id : null; }
     get sheetName() { return this.sheet ? this.sheet.name : ''; }
     get signedIn() { return !!(this.token && this.token.exp > Date.now() + 60000); }
     // Google's hour has run out or has less than 10 minutes left (docs/specs/renew-sign-in.md).
@@ -152,8 +163,8 @@
       if (this.token && window.google && google.accounts && google.accounts.oauth2) {
         try { google.accounts.oauth2.revoke(this.token.value, () => {}); } catch (e) { /* ignore */ }
       }
-      this.token = null; this.sheet = null; this.consented = false; this.lastYear = null;
-      store.del('g.token'); store.del('g.sheet'); store.del('g.consented'); store.del('g.lastYear');
+      this.token = null; this.sheet = null; this.consented = false;
+      store.del('g.token'); store.del('g.sheet'); store.del('g.consented');
     }
 
     async api(method, url, body) {
@@ -184,7 +195,7 @@
 
     sheetsUrl(path, id) { return 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(id || this.sheet.id) + path; }
 
-    // id: another spreadsheet than the year's own (last year's file).
+    // id: a file other than the connected one (a file being picked).
     async getRanges(ranges, id) {
       const q = ranges.map((r) => 'ranges=' + encodeURIComponent(r)).join('&');
       const j = await this.api('GET', this.sheetsUrl('/values:batchGet?' + q + '&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER', id));
@@ -216,6 +227,9 @@
       meta.sheets.forEach((s) => { ids[s.properties.title] = s.properties.sheetId; });
       const missing = [L.entries, L.income, L.invest, L.balance, L.lists].filter((t) => !(t in ids));
       if (missing.length) throw new Error(T('wrongFormat', { missing: missing.join(', ') }));
+      // A yearly file (no year in Баланс!B1) isn't used: its Категории columns mean other lists.
+      const [cell] = await this.getRanges([YEAR_CELL], file.id);
+      if (!yearOf(cell)) { const err = new Error(T('oldLayout')); err.code = 'old-layout'; throw err; }
       this.sheet = { id: file.id, name: meta.properties.title, sheetIds: ids };
       store.set('g.sheet', this.sheet);
       return this.sheet;
@@ -225,34 +239,6 @@
       await this.signIn();
       const file = await this.pickFile(T('pickYear'));
       return this.useFile(file);
-    }
-
-    async createYear(year) {
-      await this.signIn();
-      const tpl = await this.pickFile(T('pickTemplate'));
-      const copy = await this.api('POST', 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(tpl.id) + '/copy', { name: 'budget ' + year });
-      const old = this.sheet;
-      const sheet = await this.useFile({ id: copy.id, name: copy.name });
-      // The file written to until now becomes last year's, for the year view.
-      if (old && old.id) this.setLastYear({ id: old.id, name: old.name });
-      return sheet;
-    }
-
-    setLastYear(f) { this.lastYear = f; store.set('g.lastYear', f); }
-
-    // Last year's file for the year view: picked once, checked for the new Баланс layout.
-    async pickLastYear() {
-      await this.signIn();
-      const file = await this.pickFile(T('pickLastYear'));
-      if (this.sheet && file.id === this.sheet.id) throw new Error(T('lastYearIsThis'));
-      const meta = await this.api('GET', this.sheetsUrl('?fields=properties.title,sheets.properties.title', file.id));
-      if (!meta.sheets.some((x) => x.properties.title === L.balance)) throw new Error(T('lastYearWrong'));
-      const [labels] = await this.getRanges([L.balance + '!A5:A8'], file.id);
-      // The real labels are Приходи, Разходи, "в т.ч. еднократни", "Регулярни разходи": match the key word in each.
-      const want = [/^приходи/, /^разходи/, /еднократни/, /регулярни|редовни/];
-      if (!want.every((w, i) => w.test(String((labels[i] || [])[0] || '').trim().toLowerCase()))) throw new Error(T('lastYearWrong'));
-      this.setLastYear({ id: file.id, name: meta.properties.title });
-      return this.lastYear;
     }
 
     async loadLists() {
@@ -268,23 +254,19 @@
 
     async loadEntries() { return parseEntries((await this.getRanges([L.entries + '!A2:F']))[0]); }
 
-    // Lists, expenses, income and deposits in one read; with { balance: true } also the Баланс tab,
-    // which the app only compares its own numbers with (docs/specs/report-from-entries.md).
+    // Every year's lists, expenses, income and deposits in one read, with the year cell (a yearly file has none:
+    // { oldLayout: true }, nothing else is used). With { balance: true } also the Баланс tab, which the app only
+    // compares its own numbers with (docs/specs/report-from-entries.md).
     async loadAll(opts) {
       const withBalance = !!(opts && opts.balance);
-      const r = await this.getRanges(LIST_RANGES.concat(DATA_RANGES, withBalance ? [L.balance + '!A4:O21'] : []));
+      const r = await this.getRanges([YEAR_CELL].concat(LIST_RANGES, DATA_RANGES, withBalance ? [L.balance + '!A4:O21'] : []));
+      const year = yearOf(r[0]);
+      if (!year) return { oldLayout: true };
       return {
-        lists: parseLists(r[0], r[1], r[2], r[3]),
-        entries: parseEntries(r[4]), income: parseOther(r[5]), invest: parseOther(r[6]),
-        balance: withBalance ? parseBalance(r[7]) : null,
+        lists: parseLists(r[1], r[2], r[3], r[4]),
+        entries: parseEntries(r[5]), income: parseOther(r[6]), invest: parseOther(r[7]),
+        balance: withBalance ? parseBalance(r[8], year) : null,
       };
-    }
-
-    // Last year's entries and categories, or null when no last-year file is chosen.
-    async loadLastYear() {
-      if (!this.lastYear) return null;
-      const r = await this.getRanges([LIST_RANGES[0]].concat(DATA_RANGES), this.lastYear.id);
-      return { cats: parseLists(r[0], [], [], []).cats, entries: parseEntries(r[1]), income: parseOther(r[2]), invest: parseOther(r[3]) };
     }
 
     async nextRow(tab) {
@@ -353,6 +335,8 @@
   }
 
   /* ---------------- Demo ---------------- */
+  // One made-up file over three years: this year, last year and the year before, with a retired category
+  // ("ипотека") used only in the oldest year.
   const DEMO_CATS = [
     ['храна', 'Храна'], ['битови', 'Дом'], ['ток', 'Дом'], ['вода', 'Дом'], ['отопление', 'Дом'], ['интернет', 'Дом'], ['телефон', 'Дом'], ['абонаменти', 'Дом'],
     ['гориво', 'Коли'], ['кола – ремонт', 'Коли'], ['кола – застраховка, преглед, данък', 'Коли'], ['кола – части и консумативи', 'Коли'],
@@ -361,17 +345,21 @@
     ['спорт', 'Свободно време'], ['култура, книги, кино', 'Свободно време'], ['почивки', 'Свободно време'], ['подаръци, празници, рожд. дни', 'Свободно време'],
     ['животни', 'Други'], ['техника, ремонти', 'Други'], ['услуги', 'Други'], ['данъци и такси', 'Други'], ['банкови такси', 'Други'], ['други', 'Други'],
   ];
+  const DEMO_RETIRED = [['ипотека', 'Дом']];
   // How the demo's made-up months split between categories.
   const DEMO_SPREAD = [['храна', 0.3], ['ток', 0.25], ['гориво', 0.15], ['дрехи, обувки', 0.1], ['лекарства', 0.05], ['спорт', 0.08], ['други', 0.07]];
 
   class DemoBackend {
     constructor() {
-      this.demo = true; this.configured = true; this.hasSheet = true; this.signedIn = true; Object.defineProperty(this, 'sheetName', { get: () => T('demoSheet'), configurable: true });
+      this.demo = true; this.configured = true; this.hasSheet = true; this.signedIn = true; this.sheetId = 'demo';
+      Object.defineProperty(this, 'sheetName', { get: () => T('demoSheet'), configurable: true });
       const y = new Date().getFullYear(), m = new Date().getMonth() + 1;
-      const d = (mm, dd) => y + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+      const pad = (n) => String(n).padStart(2, '0');
+      const day = (year, mm, dd) => year + '-' + pad(mm) + '-' + pad(dd);
+      const d = (mm, dd) => day(y, mm, dd);
       const prev = m > 1 ? m - 1 : 1;
       const today = new Date().getDate();
-      const seed = [
+      const recent = [
         [d(prev, 3), 125, 'храна'], [d(prev, 5), 95, 'гориво', 'Тойота'], [d(prev, 8), 20, 'вода'], [d(prev, 11), 115, 'храна'], [d(prev, 14), 35, 'телефон'],
         [d(prev, 17), 114, 'храна'], [d(prev, 20), 58, 'гориво', 'ML'], [d(prev, 24), 131, 'ток'], [d(prev, 26), 86, 'дрехи, обувки'], [d(prev, 28), 44, 'Алекс джобни', '', false, 'бал'],
         [d(m, Math.max(1, today - 7)), 156, 'храна'], [d(m, Math.max(1, today - 7)), 82, 'битови', '', false, 'улук'], [d(m, Math.max(1, today - 6)), 37, 'вода'],
@@ -379,39 +367,47 @@
         [d(m, Math.max(1, today - 3)), 184, 'гориво', 'Тойота'], [d(m, Math.max(1, today - 2)), 93, 'храна'], [d(m, Math.max(1, today - 2)), 12, 'битови'],
         [d(m, Math.max(1, today - 1)), 23, 'телефон'], [d(m, Math.max(1, today - 1)), 9, 'храна'], [d(m, today), 15, 'битови', '', false, 'брава'],
       ];
-      // The earlier months of this year and all of last year get made-up entries spread over the groups.
-      const made = [1580, 1720, 1690, 1800, 1610, 1950, 2100, 1700, 1640, 1720, 1660];
+      // Made-up months spread over the groups.
       const spread = (year, mm, total, oneOff) => {
-        const day = (dd) => year + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
         const regular = total - oneOff;
-        const out = DEMO_SPREAD.map(([cat, share], i) => [day(3 + i * 3), Math.round(regular * share), cat]);
-        if (oneOff) out.push([day(25), oneOff, 'техника, ремонти', '', true]);
+        const out = DEMO_SPREAD.map(([cat, share], i) => [day(year, mm, 3 + i * 3), Math.round(regular * share), cat]);
+        if (oneOff) out.push([day(year, mm, 25), oneOff, 'техника, ремонти', '', true]);
         return out;
       };
-      for (let mm = prev - 1; mm >= 1; mm--) seed.unshift(...spread(y, mm, made[mm - 1], mm === 2 ? 420 : 0));
-      this.entries = seed.map((s, i) => ({ row: i + 2, date: s[0], amount: s[1], cat: s[2], car: s[3] || '', oneOff: !!s[4], note: s[5] || '' }));
-      this.income = [];
-      for (let mm = 1; mm <= m; mm++) this.income.push({ date: d(mm, 1), amount: 5407, cat: 'Свилен заплата', note: '' });
-      this.invest = [];
-      // A made-up last year: steady months, a heavier summer and December.
-      const base = [1650, 1500, 1900, 1650, 1750, 1800, 2300, 1950, 1600, 1700, 1850, 2400];
-      this.last = { entries: [], income: [], invest: [] };
-      base.forEach((total, i) => {
-        spread(y - 1, i + 1, total, i === 6 ? 500 : 0).forEach((s) => this.last.entries.push({ date: s[0], amount: s[1], cat: s[2], car: '', oneOff: !!s[4], note: '' }));
-        this.last.income.push({ date: (y - 1) + '-' + String(i + 1).padStart(2, '0') + '-01', amount: 5200, cat: 'Свилен заплата', note: '' });
+      const seed = [], income = [];
+      // The year before last: the mortgage still paid ("ипотека", retired since), and an old car.
+      [1500, 1450, 1700, 1500, 1600, 1650, 2100, 1800, 1500, 1550, 1700, 2200].forEach((total, i) => {
+        seed.push([day(y - 2, i + 1, 2), 400, 'ипотека']);
+        seed.push(...spread(y - 2, i + 1, total - 400, 0));
+        income.push({ date: day(y - 2, i + 1, 1), amount: 4900, cat: 'Свилен заплата', note: '' });
       });
+      seed.push([day(y - 2, 5, 12), 230, 'кола – ремонт', 'А4', false, 'съединител']);
+      // Last year: steady months, a heavier summer and December.
+      [1650, 1500, 1900, 1650, 1750, 1800, 2300, 1950, 1600, 1700, 1850, 2400].forEach((total, i) => {
+        seed.push(...spread(y - 1, i + 1, total, i === 6 ? 500 : 0));
+        income.push({ date: day(y - 1, i + 1, 1), amount: 5200, cat: 'Свилен заплата', note: '' });
+      });
+      // The earlier months of this year, then the last two months in detail.
+      const made = [1580, 1720, 1690, 1800, 1610, 1950, 2100, 1700, 1640, 1720, 1660];
+      for (let mm = 1; mm < prev; mm++) seed.push(...spread(y, mm, made[mm - 1], mm === 2 ? 420 : 0));
+      seed.push(...recent);
+      for (let mm = 1; mm <= m; mm++) income.push({ date: d(mm, 1), amount: 5407, cat: 'Свилен заплата', note: '' });
+      // Oldest first, as in the real file.
+      seed.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      this.entries = seed.map((s, i) => ({ row: i + 2, date: s[0], amount: s[1], cat: s[2], car: s[3] || '', oneOff: !!s[4], note: s[5] || '' }));
+      this.income = income.sort((a, b) => (a.date < b.date ? -1 : 1)).map((e, i) => Object.assign({ row: i + 2 }, e));
+      this.invest = [];
     }
     preload() { return Promise.resolve(); }
     signIn() { return Promise.resolve(); }
     signOut() {}
-    pickSheet() { return Promise.resolve({ name: this.sheetName }); }
-    createYear() { return Promise.reject(new Error(T('demoNoGoogle'))); }
+    pickSheet() { return Promise.resolve({ id: this.sheetId, name: this.sheetName }); }
     wait() { return new Promise((r) => setTimeout(r, 250)); }
     async loadLists() {
       await this.wait();
       return {
-        cats: DEMO_CATS.map(([name, group]) => ({ name, group })),
-        cars: ['ML', 'Тойота'],
+        cats: DEMO_CATS.map(([name, group]) => ({ name, group, active: true })).concat(DEMO_RETIRED.map(([name, group]) => ({ name, group, active: false }))),
+        cars: ['ML', 'Тойота'], allCars: ['ML', 'Тойота', 'А4'],
         incomeSources: ['Свилен заплата', 'Деси заплата', 'бонуси', 'болнични', 'подаръци', 'други'],
         investTypes: ['Акции/Фондове', 'Земя', 'Злато', 'Кеш'],
       };
@@ -421,21 +417,16 @@
       const lists = await this.loadLists();
       const copy = (xs) => xs.map((e) => Object.assign({}, e));
       const data = { lists, entries: copy(this.entries), income: copy(this.income), invest: copy(this.invest), balance: null };
-      // The demo's Баланс agrees with its entries, as the real sheet's formulas would.
+      // The demo's Баланс shows this year and agrees with its entries, as the real sheet's formulas would.
       if (opts && opts.balance) {
-        const sum = (xs, m, f) => xs.filter((e) => Number(e.date.slice(5, 7)) === m && (!f || f(e))).reduce((a, e) => a + e.amount, 0);
-        data.balance = { months: Array.from({ length: 12 }, (_, i) => ({
+        const year = new Date().getFullYear();
+        const sum = (xs, m, f) => xs.filter((e) => e.date.slice(0, 7) === year + '-' + String(m).padStart(2, '0') && (!f || f(e))).reduce((a, e) => a + e.amount, 0);
+        data.balance = { year, months: Array.from({ length: 12 }, (_, i) => ({
           income: sum(this.income, i + 1), spend: sum(this.entries, i + 1), oneOff: sum(this.entries, i + 1, (e) => e.oneOff), invested: sum(this.invest, i + 1),
         })) };
       }
       return data;
     }
-    async loadLastYear() {
-      await this.wait();
-      return { cats: DEMO_CATS.map(([name, group]) => ({ name, group })), entries: this.last.entries.slice(), income: this.last.income.slice(), invest: [] };
-    }
-    get lastYear() { return { id: 'demo', name: T('demoLastYear') }; }
-    pickLastYear() { return Promise.reject(new Error(T('demoNoGoogle'))); }
     async append(kind, e) {
       await this.wait();
       if (!navigator.onLine) throw new Offline();

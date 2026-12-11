@@ -126,9 +126,11 @@
     month: new Date().getMonth() + 1,
     report: 'month', // Отчет: 'month' or 'year'
     balFresh: false, // the sheet was read since Отчет last showed
-    check: null, // where the sheet's Баланс differs from the app's numbers: { month, there, here }
-    prev: store.get(K('cache.lastYearEntries'), null), // last year's file: { id, at, data: { cats, entries, income, invest } }
-    prevFailed: false,
+    check: null, // where the sheet's Баланс differs from the app's numbers: { year, month, there, here }
+    // The file for all years has a year in Баланс!B1; a yearly file (the old layout) hasn't. By file id:
+    layoutOk: store.get(K('layoutOk'), null), // the connected file was seen with the year cell: the queue may be sent
+    oldLayout: store.get(K('oldLayout'), null), // the connected file is a yearly one: nothing is sent to it
+    olderOk: null, // a date before this year that Save was confirmed for (asked once per chosen date)
     reportError: null,
     reportBlocked: null, // 'offline' | 'signin': why the last read couldn't happen
     busy: false,
@@ -137,8 +139,18 @@
     installEvent: null,
   };
   const saveQueue = () => store.set(K('queue'), S.queue);
-  // Kept by versions before Отчет was calculated from the entries; nothing reads them any more.
-  ['cache.balance', 'cache.lastYear'].forEach((k) => store.del(K(k)));
+  // Kept by earlier versions (before Отчет was calculated from the entries, and last year's own file); nothing reads them.
+  ['cache.balance', 'cache.lastYear', 'cache.lastYearEntries'].forEach((k) => store.del(K(k)));
+  const thisYear = () => new Date().getFullYear();
+  const yearOfIso = (iso) => Number(String(iso).slice(0, 4));
+  const activeCats = () => (S.lists ? S.lists.cats.filter((c) => c.active !== false) : []);
+  const layoutOk = () => demo || (!!backend.sheetId && S.layoutOk === backend.sheetId);
+  const onOldLayout = () => !demo && !!backend.sheetId && S.oldLayout === backend.sheetId;
+  function markLayout(ok) {
+    const id = backend.sheetId;
+    S.layoutOk = ok ? id : null; S.oldLayout = ok ? null : id;
+    store.set(K('layoutOk'), S.layoutOk); store.set(K('oldLayout'), S.oldLayout);
+  }
 
   function groupOf(cat) {
     const c = S.lists && S.lists.cats.find((x) => x.name === cat);
@@ -193,7 +205,10 @@
     if (!backend.hasSheet) return;
     if (!navigator.onLine || !backend.signedIn) { renderSync(); return; }
     try {
-      keepSheet(await backend.loadAll({ balance: true })); staleReport();
+      const d = await backend.loadAll({ balance: true });
+      if (d.oldLayout) { markLayout(false); render(); return; }
+      markLayout(true);
+      keepSheet(d); staleReport();
       if (!(opts && opts.quiet)) render();
       else { renderSubtitle(); if (S.view === 'recent' && !S.editing) renderMain(); }
       await flush();
@@ -219,7 +234,9 @@
   const sentRows = {};
   function flush() {
     if (flushRun) return flushRun; // already sending: it sends whatever is queued, including new entries
-    if (!S.queue.length || !navigator.onLine || !backend.signedIn) { renderSync(); return Promise.resolve(); }
+    if (!S.queue.length || !navigator.onLine || !backend.signedIn || onOldLayout()) { renderSync(); return Promise.resolve(); }
+    // Not yet seen with the year cell (an app just updated): read the file first; it sends once the layout is right.
+    if (!layoutOk()) return refresh({ quiet: true });
     flushRun = sendQueue().finally(() => { flushRun = null; });
     return flushRun;
   }
@@ -271,7 +288,7 @@
   function renderSubtitle() {
     const m = new Date().getMonth() + 1;
     const titles = { add: t(S.mode === 'income' ? 'titleIncome' : S.mode === 'invest' ? 'titleInvest' : 'titleExpense'), recent: t((S.recentMonth || S.recentCat || searchWords().length) ? 'titleEntries' : 'titleRecent'), month: '', settings: t('titleSettings') };
-    $('#title').textContent = S.view === 'month' ? t('titleReport', { year: sheetYear() }) : titles[S.view];
+    $('#title').textContent = S.view === 'month' ? t('titleReport', { year: thisYear() }) : titles[S.view];
     const sub = $('#subtitle');
     if ((S.view === 'add' || S.view === 'recent') && backend.hasSheet) sub.textContent = t('soFar', { month: cap(MONTHS[m - 1]), sum: money0(monthSpent(m)) });
     else if (S.view === 'settings' && backend.hasSheet) sub.textContent = backend.sheetName;
@@ -310,6 +327,7 @@
   function renderMain() {
     const main = $('#main');
     if (!demo && (!backend.configured || !backend.hasSheet) && S.view !== 'settings') { main.replaceChildren(onboarding()); return; }
+    if (onOldLayout() && S.view !== 'settings') { main.replaceChildren(oldLayoutCard()); $('#app').classList.remove('fit'); placeToast(); return; }
     const v = { add: viewAdd, recent: viewRecent, month: viewMonth, settings: viewSettings }[S.view];
     const typing = document.activeElement && document.activeElement.id === 'recent-search' ? document.activeElement : null;
     const caret = typing ? [typing.selectionStart, typing.selectionEnd] : null;
@@ -339,13 +357,23 @@
       ));
   }
 
+  // The phone is still on a yearly file after the update: nothing is sent there; the waiting entries stay on the
+  // phone until the file for all years is picked.
+  function oldLayoutCard() {
+    return h('div', { class: 'scroll' },
+      h('section', { class: 'card', role: 'alert' },
+        h('p', { class: 'small', style: 'margin:0' }, t('oldLayout')),
+        h('div', { class: 'tiny muted' }, backend.sheetName),
+        h('button', { class: 'btn', type: 'button', onclick: chooseSheet }, t('changeSheet'))));
+  }
+
   async function chooseSheet() {
     if (!navigator.onLine) { toast(t('noInternet')); return; }
     try {
       await backend.preload();
       const s = await backend.pickSheet();
       toast(t('connected', { name: s.name }));
-      forgetSheet(); staleReport(); renderSubtitle();
+      forgetSheet(); markLayout(true); staleReport(); renderSubtitle();
       await refresh();
       render();
     } catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
@@ -356,7 +384,7 @@
     if (!S.lists) return [];
     if (S.mode === 'income') return S.lists.incomeSources;
     if (S.mode === 'invest') return S.lists.investTypes;
-    return S.lists.cats.map((c) => c.name);
+    return activeCats().map((c) => c.name);
   }
   function quickChoices() {
     const all = currentChoices();
@@ -376,23 +404,27 @@
 
   function setMode(m) { S.mode = m; S.cat = null; S.keepCat = false; S.oneOff = false; renderSubtitle(); renderMain(); }
 
-  /* ----- Catching up: the date stays, within the sheet's year ----- */
+  /* ----- Catching up: the date stays; any past date, older years asked once ----- */
   // A chosen date is kept after saving until the New screen hasn't been used for 10 minutes,
   // or the app is opened fresh. Spec: docs/specs/catch-up-entry.md.
   const KEEP_DATE_MS = 10 * 60 * 1000;
   let lastUse = Date.now();
   const touch = () => { lastUse = Date.now(); };
-  function sheetYear() { return (S.entries[0] && Number(S.entries[0].date.slice(0, 4))) || new Date().getFullYear(); }
-  function dateLimits() {
-    const y = sheetYear(), today = todayIso(), end = y + '-12-31';
-    const max = today < end ? today : end;
-    const min = y + '-01-01' <= max ? y + '-01-01' : max;
-    return { min, max };
-  }
-  const clampDate = (iso) => { const { min, max } = dateLimits(); return iso < min ? min : iso > max ? max : iso; };
+  // No dates after today; any day before it.
+  const clampDate = (iso) => { const max = todayIso(); return iso > max ? max : iso; };
   function setDate(iso) {
     S.date = clampDate(iso || todayIso()); S.datePicked = S.date !== todayIso(); touch();
+    if (S.olderOk !== S.date) S.olderOk = null;
     renderMain();
+  }
+  // "This is for 2025. Save it?" before saving a date in an earlier year. onYes saves; Cancel keeps the form.
+  function askOlderYear(iso, onYes, onCancel) {
+    openSheet([
+      h('div', { class: 'grab' }),
+      h('h2', { text: t('olderQ', { year: yearOfIso(iso) }) }),
+      h('button', { type: 'button', class: 'btn', onclick: () => { closeSheet(); onYes(); } }, t('olderSave')),
+      h('button', { type: 'button', class: 'btn secondary', onclick: () => { closeSheet(); if (onCancel) onCancel(); } }, t('cancel')),
+    ]);
   }
   function checkKeptDate() {
     const today = todayIso();
@@ -416,7 +448,7 @@
       h('div', { class: 'grab' }),
       h('h2', { text: t('dupTitle') }),
       h('p', { class: 'small', style: 'margin:0' }, t('dupText', { label: money(amount) + ' · ' + S.cat, day: dayShort(S.date) })),
-      h('button', { type: 'button', class: 'btn', onclick: () => { closeSheet(); save(true); } }, t('saveAgain')),
+      h('button', { type: 'button', class: 'btn', onclick: () => { closeSheet(); save({ dupOk: true }); } }, t('saveAgain')),
       h('button', { type: 'button', class: 'btn secondary', onclick: closeSheet }, t('cancel')),
     ]);
   }
@@ -440,12 +472,17 @@
     b.disabled = !S.cat || parseAmount(S.amount) <= 0 || S.busy;
   }
 
-  // force: true after "Save again" on the duplicate question (a tap event otherwise).
-  async function save(force) {
+  // opts.dupOk after "Save again" on the duplicate question.
+  async function save(opts) {
     const amount = parseAmount(S.amount);
     if (!S.cat || amount <= 0) return;
     touch();
-    if (S.mode === 'expense' && force !== true && findDuplicate(S.date, amount, S.cat)) { askDuplicate(amount); return; }
+    if (yearOfIso(S.date) < thisYear() && S.olderOk !== S.date) {
+      const date = S.date;
+      askOlderYear(date, () => { S.olderOk = date; save(opts); });
+      return;
+    }
+    if (S.mode === 'expense' && !(opts && opts.dupOk) && findDuplicate(S.date, amount, S.cat)) { askDuplicate(amount); return; }
     if (!demo) await ensureSignedIn();
     const entry = { date: S.date, amount, cat: S.cat, note: (S.note || '').trim() };
     if (S.mode === 'expense') {
@@ -457,7 +494,7 @@
     const op = { id: uid(), kind: S.mode, entry };
     S.queue.push(op); saveQueue();
     S.amount = '0'; S.note = ''; S.oneOff = false;
-    if (!S.datePicked) S.date = todayIso();
+    if (!S.datePicked) { S.date = todayIso(); S.olderOk = null; }
     if (!S.keepCat) S.cat = null;
     S.busy = true; renderMain(); renderSubtitle();
     await flush();
@@ -516,7 +553,7 @@
     const body = [h('div', { class: 'grab' }), h('h2', { text: t(S.mode === 'expense' ? 'allCategories' : S.mode === 'income' ? 'source' : 'investType') })];
     if (S.mode === 'expense') {
       const groups = {};
-      S.lists.cats.forEach((c) => { (groups[c.group] = groups[c.group] || []).push(c.name); });
+      activeCats().forEach((c) => { (groups[c.group] = groups[c.group] || []).push(c.name); });
       for (const [g, names] of Object.entries(groups)) {
         body.push(h('div', { class: 'group-title', text: I.group(g) }));
         body.push(h('div', { class: 'grid2' }, names.map((n) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(S.cat === n), onclick: () => choose(n) }, n))));
@@ -541,14 +578,14 @@
 
     // The date, right under the amount: ‹ date ›. Amber when it isn't today.
     S.date = clampDate(S.date);
-    const lim = dateLimits();
-    const dateInput = h('input', { type: 'date', value: S.date, min: lim.min, max: lim.max, tabindex: '-1', 'aria-hidden': 'true', onchange: (e) => setDate(e.target.value) });
+    const lim = { max: todayIso() };
+    const dateInput = h('input', { type: 'date', value: S.date, max: lim.max, tabindex: '-1', 'aria-hidden': 'true', onchange: (e) => setDate(e.target.value) });
     const dateBtn = h('div', { class: 'date-pick', role: 'button', tabindex: '0', 'aria-label': t('date') + ': ' + dateLine(S.date),
       onclick: () => openPicker(dateInput),
       onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openPicker(dateInput); } } },
       svg(ICON.cal), h('span', null, dateLine(S.date)), dateInput);
     kids.push(h('section', { class: 'dateline' + (S.date !== todayIso() ? ' past' : ''), 'aria-label': t('date') },
-      h('button', { type: 'button', class: 'day-step', 'aria-label': t('prevDay'), disabled: S.date <= lim.min, onclick: () => setDate(addDays(S.date, -1)) }, svg(ICON.left)),
+      h('button', { type: 'button', class: 'day-step', 'aria-label': t('prevDay'), onclick: () => setDate(addDays(S.date, -1)) }, svg(ICON.left)),
       dateBtn,
       h('button', { type: 'button', class: 'day-step', 'aria-label': t('nextDay'), disabled: S.date >= lim.max, onclick: () => setDate(addDays(S.date, 1)) }, svg(ICON.right))));
 
@@ -576,7 +613,7 @@
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'del'];
     kids.push(h('section', { class: 'keys', 'aria-label': t('keypad') },
       keys.map((k) => h('button', { type: 'button', class: 'key', 'aria-label': k === 'del' ? t('delDigit') : k === ',' ? t('decimal') : k, onclick: () => pressKey(k) }, k === 'del' ? '⌫' : k === ',' ? dec() : k))));
-    const btn = h('button', { id: 'save', type: 'button', class: 'btn', onclick: save }, saveLabel());
+    const btn = h('button', { id: 'save', type: 'button', class: 'btn', onclick: () => save() }, saveLabel());
     kids.push(h('div', { class: 'save-wrap' }, btn));
     const wrap = h('div', { class: 'add' }, kids);
     setTimeout(updateSaveBtn, 0);
@@ -619,7 +656,7 @@
     const rm = S.recentMonth || 0, rc = S.recentCat || '';
     const setMonth = (m) => { S.recentMonth = m; S.recentShown = PAGE; render(); };
     const monthSel = h('select', { class: 'input', 'aria-label': t('month'), onchange: (ev) => setMonth(Number(ev.target.value)) },
-      h('option', { value: '0', selected: rm === 0 ? 'selected' : null }, t(searchWords().length ? 'wholeYear' : 'latest')),
+      h('option', { value: '0', selected: rm === 0 ? 'selected' : null }, t(searchWords().length ? 'allYears' : 'latest')),
       Array.from({ length: lastMonth }, (_, i) => lastMonth - i).map((m) => h('option', { value: String(m), selected: rm === m ? 'selected' : null }, cap(MONTHS[m - 1]))));
     const usedCats = [...new Set(all.map((e) => e.cat).filter(Boolean))];
     const ordered = S.lists.cats.map((c) => c.name).filter((n) => usedCats.includes(n)).concat(usedCats.filter((n) => !S.lists.cats.some((c) => c.name === n)));
@@ -633,7 +670,7 @@
     const onQuery = () => {
       S.recentQuery = box.value; S.recentShown = PAGE;
       clearBtn.hidden = !box.value;
-      monthSel.options[0].text = t(searchWords().length ? 'wholeYear' : 'latest');
+      monthSel.options[0].text = t(searchWords().length ? 'allYears' : 'latest');
       renderSubtitle();
       fillRecentList(results, all, year, lastMonth);
     };
@@ -656,10 +693,8 @@
     return S.queue.filter((q) => q.kind === 'expense').map((q) => Object.assign({ pending: true }, q.entry))
       .concat(S.entries.slice().sort((a, b) => (b.date === a.date ? b.row - a.row : b.date < a.date ? -1 : 1)));
   }
-  function recentYear() {
-    const year = sheetYear();
-    return { year, lastMonth: year < new Date().getFullYear() ? 12 : new Date().getMonth() + 1 };
-  }
+  // The month choices are this year's; search and the category filter cover every year.
+  function recentYear() { return { year: thisYear(), lastMonth: new Date().getMonth() + 1 }; }
   // The list under the filters. Redrawn on its own while typing, so the search box keeps focus.
   function fillRecentList(box, all, year, lastMonth) {
     const rm = S.recentMonth || 0, rc = S.recentCat || '';
@@ -671,7 +706,7 @@
     if (!items.length) {
       if (!words.length) { box.replaceChildren(h('div', { class: 'empty' }, all.length ? t('noMatch') : t('noEntries'))); return; }
       box.replaceChildren(h('div', { class: 'empty' }, h('p', { style: 'margin:0' }, t('noSearchMatch', { q: S.recentQuery.trim() })),
-        rm || rc ? h('button', { type: 'button', class: 'btn secondary', style: 'margin-top:12px', onclick: () => { S.recentMonth = 0; S.recentCat = ''; S.recentShown = PAGE; render(); } }, t('searchWholeYear')) : null));
+        rm || rc ? h('button', { type: 'button', class: 'btn secondary', style: 'margin-top:12px', onclick: () => { S.recentMonth = 0; S.recentCat = ''; S.recentShown = PAGE; render(); } }, t('searchAllYears')) : null));
       return;
     }
     const out = [];
@@ -713,35 +748,48 @@
     renderEdit();
   }
   function renderEdit() {
-    const e = S.editing;
+    const e = S.editing, orig = S.editingOrig;
+    // Active categories and cars, plus the entry's own even if retired: opening and saving never changes them.
+    const catNames = activeCats().map((c) => c.name);
+    if (orig.cat && !catNames.includes(orig.cat)) catNames.push(orig.cat);
+    const carNames = S.lists.cars.slice();
+    if (orig.car && !carNames.includes(orig.car)) carNames.push(orig.car);
     const catSel = h('select', { class: 'input', 'aria-label': t('category'), onchange: (ev) => { e.cat = ev.target.value; if (!isCarCat(e.cat)) e.car = ''; renderEdit(); } },
-      S.lists.cats.map((c) => h('option', { value: c.name, selected: c.name === e.cat ? 'selected' : null }, c.name)));
+      catNames.map((n) => h('option', { value: n, selected: n === e.cat ? 'selected' : null }, n)));
     const body = [
       h('div', { class: 'grab' }),
       h('h2', { text: t('editEntry') }),
       h('div', { class: 'grid2' },
         h('label', { class: 'field' }, t('amountEur'), h('input', { class: 'input', type: 'text', inputmode: 'decimal', value: Number(e.amount).toFixed(2).replace('.', dec()), oninput: (ev) => { e.amount = parseAmount(ev.target.value); } })),
-        h('label', { class: 'field' }, t('date'), h('input', { class: 'input', type: 'date', value: e.date, onchange: (ev) => { e.date = ev.target.value || e.date; }, onclick: (ev) => openPicker(ev.target) }))),
+        h('label', { class: 'field' }, t('date'), h('input', { class: 'input', type: 'date', value: e.date, max: todayIso(), onchange: (ev) => { e.date = ev.target.value || e.date; }, onclick: (ev) => openPicker(ev.target) }))),
       h('label', { class: 'field' }, t('category'), catSel),
     ];
     if (isCarCat(e.cat)) {
       body.push(h('label', { class: 'field' }, t('car'), h('select', { class: 'input', onchange: (ev) => { e.car = ev.target.value; } },
-        h('option', { value: '' }, '—'), S.lists.cars.map((c) => h('option', { value: c, selected: c === e.car ? 'selected' : null }, c)))));
+        h('option', { value: '' }, '—'), carNames.map((c) => h('option', { value: c, selected: c === e.car ? 'selected' : null }, c)))));
     }
     body.push(
       h('label', { class: 'setting', style: 'padding:4px 0;border:0' }, h('span', { class: 'mid' }, h('span', { class: 't' }, t('oneOff'))),
         h('input', { type: 'checkbox', checked: e.oneOff, onchange: (ev) => { e.oneOff = ev.target.checked; } })),
       h('label', { class: 'field' }, t('note'), h('input', { class: 'input', type: 'text', value: e.note, maxlength: '120', oninput: (ev) => { e.note = ev.target.value; } })),
-      h('button', { type: 'button', class: 'btn', onclick: saveEdit }, t('saveChanges')),
+      h('button', { type: 'button', class: 'btn', onclick: () => saveEdit() }, t('saveChanges')),
       h('div', { class: 'grid2' },
         h('button', { type: 'button', class: 'btn secondary', onclick: closeSheet }, t('cancel')),
         h('button', { type: 'button', class: 'btn danger', onclick: deleteEdit }, S.confirmDelete ? t('sure') : t('del'))));
     if (!navigator.onLine) body.push(h('p', { class: 'tiny muted', style: 'margin:0' }, t('needsInternet')));
     openSheet(body);
   }
-  async function saveEdit() {
+  // olderOk: the date was moved to an earlier year and the question answered.
+  async function saveEdit(olderOk) {
     const e = S.editing;
     if (!(e.amount > 0)) { toast(t('enterAmount')); return; }
+    if (olderOk !== true && e.date !== S.editingOrig.date && yearOfIso(e.date) < thisYear()) {
+      // The question takes the sheet's place for a moment; Cancel goes back to the form as it was.
+      const edit = S.editing, orig = S.editingOrig;
+      const back = () => { S.editing = edit; S.editingOrig = orig; renderEdit(); };
+      askOlderYear(e.date, () => { back(); saveEdit(true); }, back);
+      return;
+    }
     if (!demo && !(await ensureSignedIn())) return;
     try {
       await backend.update(e.row, { date: e.date, amount: e.amount, cat: e.cat, car: e.car, oneOff: e.oneOff, note: e.note }, S.editingOrig);
@@ -765,15 +813,15 @@
   /* ----- Отчет: Месец | Година ----- */
   // Calculated on the phone from the entries (Записи, Приходи, Инвестиции, waiting ones included) and the groups in
   // Категории (docs/specs/report-from-entries.md). When online, Отчет reads the sheet again and compares the
-  // sheet's Баланс with the app's own numbers. Last year's file is read once and kept.
+  // sheet's Баланс with the app's own numbers. Every year is in the one file (docs/specs/one-file-all-years.md).
   const UNKNOWN = ''; // the group of expenses whose category is empty or not in Категории
-  // Twelve month statements of a file's entries. finished: how many months count for the group averages (0: none yet).
-  function calcYear(data, cats, finished) {
+  // Twelve month statements of a year's entries. finished: how many months count for the group averages (0: none yet).
+  function calcYear(data, cats, finished, year) {
     const groupOf = new Map(cats.map((c) => [c.name, c.group]));
     const names = [...new Set(cats.map((c) => c.group))];
     const ms = Array.from({ length: 12 }, () => ({ income: 0, spend: 0, oneOff: 0, invested: 0, unknown: 0, by: {} }));
-    // By month only, as Баланс does: an entry in this file counts even if its date says another year.
-    const at = (e) => ms[Number(String(e.date || '').slice(5, 7)) - 1] || null;
+    // By year and month, as Баланс does.
+    const at = (e) => (yearOfIso(e.date) === year ? ms[Number(String(e.date || '').slice(5, 7)) - 1] || null : null);
     data.entries.forEach((e) => {
       const m = at(e); if (!m) return;
       const g = groupOf.has(e.cat) ? groupOf.get(e.cat) : UNKNOWN;
@@ -793,47 +841,47 @@
       };
     });
   }
-  // This year's entries as the phone has them: the sheet's plus the ones still waiting to be sent.
+  // The entries as the phone has them, every year: the sheet's plus the ones still waiting to be sent.
   function phoneData() {
     const q = (k) => S.queue.filter((x) => x.kind === k).map((x) => x.entry);
     return { entries: S.entries.concat(q('expense')), income: S.income.concat(q('income')), invest: S.invest.concat(q('invest')) };
   }
   // The first month and figure where the sheet's Баланс differs from the same entries counted by the app.
+  // Баланс shows the year in its cell B1, whichever the author picked there.
   function selfCheck(d) {
-    const mine = calcYear(d, d.lists.cats, 0);
+    const year = d.balance.year;
+    const mine = calcYear(d, d.lists.cats, 0, year);
     for (let i = 0; i < 12; i++) {
       for (const k of ['income', 'spend', 'oneOff', 'invested']) {
         const there = d.balance.months[i][k], here = mine[i][k];
-        if (Math.abs(there - here) > 0.01) return { month: i + 1, there, here };
+        if (Math.abs(there - here) > 0.01) return { year, month: i + 1, there, here };
       }
     }
     return null;
   }
-  const prevData = () => { const ly = backend.lastYear; return ly && S.prev && S.prev.id === ly.id ? S.prev.data : null; };
   // Something changed (an entry sent, another sheet, signed in): read again next time Отчет shows.
   // Each change counts up, so a read that started before it isn't taken as fresh (it may lack an entry just sent).
   let reportGen = 0;
   function staleReport() { S.balFresh = false; S.reportError = null; S.reportBlocked = null; reportGen++; }
-  // The sheet's year as the calendar sees it: which month is running, which are finished.
+  // The calendar year: which month is running, which are finished.
   function reportYear() {
-    const y = sheetYear(), now = new Date(), cy = now.getFullYear(), cm = now.getMonth() + 1;
-    if (y < cy) return { y, lastMonth: 12, finished: 12, running: 0 };
-    if (y > cy) return { y, lastMonth: 1, finished: 0, running: 1 };
+    const y = thisYear(), cm = new Date().getMonth() + 1;
     return { y, lastMonth: cm, finished: cm - 1, running: cm };
   }
 
-  const PREV_FOR = 24 * 60 * 60 * 1000; // last year's file is read again after a day; the kept copy shows meanwhile
   let reportLoading = null;
   function loadReport() {
     if (reportLoading) return reportLoading;
     if (!demo && !navigator.onLine) { S.reportBlocked = 'offline'; return null; }
     if (!demo && !backend.signedIn) { S.reportBlocked = 'signin'; return null; }
-    const ly = backend.lastYear, needPrev = !!ly && !(prevData() && Date.now() - S.prev.at < PREV_FOR);
     const gen = reportGen;
     reportLoading = (async () => {
       S.reportError = null;
-      const [cur, prev] = await Promise.allSettled([backend.loadAll({ balance: true }), needPrev ? backend.loadLastYear() : Promise.resolve(null)]);
-      if (gen !== reportGen) { /* something changed meanwhile: the next showing reads again */ } else if (cur.status === 'fulfilled') {
+      const [cur] = await Promise.allSettled([backend.loadAll({ balance: true })]);
+      if (gen !== reportGen) { /* something changed meanwhile: the next showing reads again */ } else if (cur.status === 'fulfilled' && cur.value.oldLayout) {
+        markLayout(false);
+      } else if (cur.status === 'fulfilled') {
+        markLayout(true);
         keepSheet(cur.value);
         S.balFresh = true; S.reportBlocked = null;
       } else {
@@ -843,9 +891,6 @@
         else S.reportError = e.message || t('somethingWrong');
         renderSync();
       }
-      if (needPrev && prev.status === 'fulfilled' && prev.value) {
-        S.prev = { id: ly.id, at: Date.now(), data: prev.value }; S.prevFailed = false; store.set(K('cache.lastYearEntries'), S.prev);
-      } else if (needPrev && prev.status === 'rejected') S.prevFailed = true;
     })().finally(() => { reportLoading = null; renderSubtitle(); if (S.view === 'month') renderMain(); });
     return reportLoading;
   }
@@ -877,17 +922,18 @@
     }
     // A failed read: the phone's numbers still show; say so, with Try again (reading again waits for the person).
     if (S.reportError) wrap.append(h('div', { class: 'notice', role: 'alert' }, h('div', { class: 'd' }, S.reportError), retry()));
-    const months = calcYear(phoneData(), S.lists.cats, ry.finished);
+    const data = phoneData();
+    const months = calcYear(data, S.lists.cats, ry.finished, ry.y);
     let unknown;
     if (S.report === 'year') {
-      viewYear(wrap, months, ry);
+      viewYear(wrap, months, ry, data);
       unknown = months.slice(0, ry.lastMonth).reduce((a, m) => a + m.unknown, 0);
     } else {
       viewMonthStatement(wrap, months[S.month - 1]);
       unknown = months[S.month - 1].unknown;
     }
     if (unknown) wrap.append(note(t(unknown === 1 ? 'unknown1' : 'unknownN', { n: unknown })));
-    if (S.check) wrap.append(note(t('balanceDiffers', { month: MONTHS[S.check.month - 1], there: checkMoney(S.check.there, S.check.here), here: checkMoney(S.check.here, S.check.there) })));
+    if (S.check) wrap.append(note(t('balanceDiffers', { month: MONTHS[S.check.month - 1] + (S.check.year !== ry.y ? ' ' + S.check.year : ''), there: checkMoney(S.check.there, S.check.here), here: checkMoney(S.check.here, S.check.there) })));
     wrap.append(h('p', { class: 'tiny muted', style: 'margin:0 4px' }, t('fromEntries')));
     return wrap;
   }
@@ -920,9 +966,10 @@
   }
 
   // Година: a bar per month (regular, one-off on top), the average of finished months, last year's month as a mark.
-  function viewYear(wrap, months, ry) {
-    const pd = prevData();
-    const prev = pd ? calcYear(pd, pd.cats, 12) : null;
+  // Last year comes from the same file; with no entries in it there are no marks.
+  function viewYear(wrap, months, ry, data) {
+    const hasLast = [data.entries, data.income, data.invest].some((xs) => xs.some((e) => yearOfIso(e.date) === ry.y - 1));
+    const prev = hasLast ? calcYear(data, S.lists.cats, 12, ry.y - 1) : null;
     const spend = (m) => months[m - 1].spend;
     const sum = (arr, n) => arr.slice(0, n).reduce((a, x) => a + x.spend, 0);
     const total = sum(months, ry.lastMonth);
@@ -965,18 +1012,14 @@
     const sw = (cls, label) => h('span', null, h('i', { class: cls, 'aria-hidden': 'true' }), label);
     const legend = h('div', { class: 'y-legend tiny muted' }, sw('k-reg', t('regular')), sw('k-one', t('oneOffs')),
       prev ? sw('k-mark', String(ry.y - 1)) : null, avg != null ? sw('k-avg', t('avgFinished')) : null);
-    let foot = null;
-    if (!backend.lastYear) foot = h('p', { class: 'tiny muted', style: 'margin:0' }, t('noLastYear'));
-    else if (!prev && S.prevFailed) foot = h('p', { class: 'tiny muted', style: 'margin:0' }, t('lastYearFailed'));
     wrap.append(h('section', { class: 'card year', 'aria-label': t('yearSummary') }, head,
-      h('div', { class: 'y-total' }, money0(total)), compare, plot, legend, foot));
+      h('div', { class: 'y-total' }, money0(total)), compare, plot, legend));
   }
 
   /* ----- Настройки ----- */
   function viewSettings() {
     const wrap = h('div', { class: 'scroll' });
     if (!demo && !backend.configured) { wrap.append(onboarding()); return wrap; }
-    const year = new Date().getFullYear();
 
     const langBtn = (l, label) => h('button', { type: 'button', 'aria-pressed': String(I.lang === l), lang: l,
       onclick: () => { if (I.lang !== l) { I.setLang(l); render(); } } }, label);
@@ -997,19 +1040,6 @@
     }
     if (!demo) {
       sheetCard.append(h('button', { type: 'button', class: 'btn secondary', onclick: chooseSheet }, backend.hasSheet ? t('changeSheet') : t('signInPick')));
-      sheetCard.append(h('button', { type: 'button', class: 'btn secondary', onclick: async () => {
-        const y = backend.sheetName.includes(String(year)) ? year + 1 : year;
-        try { await backend.preload(); const s = await backend.createYear(y); forgetSheet(); staleReport(); toast(t('created', { name: s.name }), 3500); await refresh(); render(); }
-        catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
-      } }, t('newYear')));
-      sheetCard.append(h('p', { class: 'tiny muted', style: 'margin:0' }, t('newYearHint', { year: backend.sheetName.includes(String(year)) ? year + 1 : year })));
-      // Last year's file, for the comparison on Отчет → Година.
-      sheetCard.append(h('div', { class: 'small', style: 'margin-top:6px' }, backend.lastYear ? t('lastYearIs', { name: backend.lastYear.name }) : t('lastYearNone')));
-      sheetCard.append(h('button', { type: 'button', class: 'btn secondary', onclick: async () => {
-        if (!navigator.onLine) { toast(t('noInternet')); return; }
-        try { await backend.preload(); const f = await backend.pickLastYear(); toast(t('lastYearSet', { name: f.name })); staleReport(); renderMain(); }
-        catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
-      } }, t('pickLastYearBtn')));
     } else {
       sheetCard.append(h('a', { class: 'btn secondary', href: './', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none' }, t('exitDemo')));
     }
@@ -1029,7 +1059,7 @@
     wrap.append(h('section', { class: 'card' }, h('span', { class: 'label', text: t('security') }),
       h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.lock, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secGoogle'))),
       h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.refresh, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secOffline'))),
-      !demo && backend.hasSheet ? h('button', { type: 'button', class: 'btn danger', onclick: () => { backend.signOut(); forgetSheet(); S.prev = null; store.del(K('cache.lastYearEntries')); render(); toast(t('signedOut')); } }, t('signOut')) : null));
+      !demo && backend.hasSheet ? h('button', { type: 'button', class: 'btn danger', onclick: () => { backend.signOut(); forgetSheet(); markLayout(true); render(); toast(t('signedOut')); } }, t('signOut')) : null));
 
     const standalone = window.matchMedia('(display-mode: standalone)').matches;
     if (!standalone) {
