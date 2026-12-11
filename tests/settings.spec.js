@@ -35,6 +35,47 @@ test.describe('lists from the Категории tab', () => {
   });
 });
 
+// docs/specs/one-file-all-years.md, "Retired categories and cars": marked "не" in Категории.
+test.describe('retired categories and cars', () => {
+  test.use({ budgetOptions: {
+    categories: { 'Храна': ['храна'], 'Дом': ['ток', 'ипотека'], 'Коли': ['гориво'] }, retired: ['ипотека'],
+    cars: ['ML'], retiredCars: ['А4'],
+    expenses: [
+      { date: '2025-12-20', amount: 400, category: 'ипотека' },
+      { date: '2025-12-21', amount: 400, category: 'ипотека' },
+      { date: '2025-12-22', amount: 50, category: 'гориво', car: 'А4' },
+      { date: '2026-03-02', amount: 20, category: 'храна' },
+    ],
+  } });
+
+  test('are not offered on New, not even as a frequent choice', async ({ phone }) => {
+    await phone.goTo('new');
+    expect(await phone.quickCategories()).toEqual(['гориво', 'храна', 'ток']); // every active one: no More…
+    await phone.fillEntry({ choice: 'гориво' });
+    expect((await phone.carChoices()).map((c) => c.car)).toEqual(['ML']);
+  });
+
+  test('the edit sheet offers an entry’s own retired category and car, and saving keeps them', async ({ phone, budget }) => {
+    await phone.openEntry({ category: 'ипотека' });
+    expect((await phone.editChoices()).categories).toContain('ипотека');
+    await phone.closeSheet();
+    expect(await phone.editEntry({ category: 'ипотека' }, { note: 'последна вноска' })).toBe('Entry updated.');
+    await phone.openEntry({ category: 'гориво' });
+    expect((await phone.editChoices()).cars).toEqual(['ML', 'А4']);
+    await phone.closeSheet();
+    expect(await phone.editEntry({ category: 'гориво' }, { amount: '55' })).toBe('Entry updated.');
+    expect(budget.expenses()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ category: 'ипотека', note: 'последна вноска' }),
+      expect.objectContaining({ category: 'гориво', car: 'А4', amount: 55 }),
+    ]));
+  });
+
+  test('another entry’s edit sheet doesn’t offer them', async ({ phone }) => {
+    await phone.openEntry({ category: 'храна' });
+    expect(await phone.editChoices()).toEqual({ categories: ['храна', 'ток', 'гориво'], cars: [] });
+  });
+});
+
 test.describe('language', () => {
   test('the app starts in Bulgarian', async ({ newPhone }) => {
     const phone = await newPhone({ english: false, connect: false });

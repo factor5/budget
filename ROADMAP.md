@@ -46,10 +46,6 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 - [ ] **Editing income and deposits on the phone.** Today only expenses can be edited or deleted in Последни.
 - [ ] **Sheet layout check.** Before writing, check the columns are where the app expects; if someone moved one in the sheet, stop with a clear message instead of writing to the wrong place.
 
-### The year boundary
-
-- [ ] **One file for all years (sheet).** All years in one file: one Категории list with retired categories marked, Баланс by year and month, Имущество as a dated list, any past date, and a merge script that builds the file from the converted yearly files. Comes after Отчет calculated from the entries. [Spec](docs/specs/one-file-all-years.md).
-
 ### Using it together
 
 - [ ] **Who entered it (sheet).** A "Кой" column filled in automatically from the Google account, with a small initial on each entry in Последни, and filters per person in Последни and Месец ("who spent what").
@@ -82,3 +78,4 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 | 2026-12-02 | **Year view.** The Месец tab is now **Отчет** ("Отчет 2026") with a **Месец \| Година** switch; months are picked from a menu instead of the arrows. Година shows a bar per month (regular, one-off on top), the average of finished months, and last year's same month as a mark, with the same months compared. Last year's file is set at Нова година от шаблона or picked in Настройки. Without internet Отчет shows the last numbers it loaded, with a note. Spec: [docs/specs/year-view.md](docs/specs/year-view.md). |
 | 2026-12-06 | **Renewing the sign-in on the first tap.** When Google's hour has run out or has under 10 minutes left, the first tap after opening or coming back to the app opens Google's short window, and the tap still works. [Spec](docs/specs/renew-sign-in.md). |
 | 2026-12-07 | **Отчет calculated from the entries.** Месец and Година worked out on the phone from Записи, Приходи and Инвестиции: offline, waiting entries included, unknown categories counted and flagged, the average of finished months, a self-check against Баланс. [Spec](docs/specs/report-from-entries.md). |
+| 2026-12-11 | **One file for all years.** Every year in one Google Sheet: the app loads all of them, so Година compares with last year and Последни searches every year from the same file, offline too. Any past date can be entered (it asks first for an earlier year). Retired categories and cars (**не** in Категории) aren't offered on Нов but old entries keep them. Баланс shows the year in its cell B1, which the self-check follows; a yearly file is refused, and a phone left on one keeps its waiting entries until the new file is picked. Настройки no longer has the new-year and last-year buttons. The merge tool in `tools/merge/` builds the file from the yearly ones. Spec: [docs/specs/one-file-all-years.md](docs/specs/one-file-all-years.md). |

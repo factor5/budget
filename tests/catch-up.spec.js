@@ -230,7 +230,7 @@ test.describe('a date in an earlier year', () => {
     await phone.fillEntry({ kind: 'Expense', amount: 60, choice: 'храна', date: '2025-12-30', note: 'пазар' });
     expect(await phone.saveAnsweringOlderYear('cancel')).toBe('cancelled');
     expect(budget.expenses()).toEqual([]);
-    expect(await phone.form()).toMatchObject({ amount: '60', category: 'храна', note: 'пазар' });
+    expect(await phone.form()).toMatchObject({ amount: '60€', category: 'храна', note: 'пазар' });
     expect((await phone.dateShown()).value).toBe('2025-12-30');
   });
 

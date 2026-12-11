@@ -53,7 +53,8 @@ class FakeGoogle {
   /** Every API call fails with this status until stopFailing(). */
   failAllRequests(status, message) { this.alwaysFail = { status, message }; }
 
-  /** Reading the cells of one file fails with this status (its metadata and other files still answer). */
+  /** Reading the cells of one file fails with this status (its metadata, its year cell Баланс!B1 on its own and
+   *  other files still answer, so the file can still be picked). */
   failReadsOf(fileId, status, message) { (this.readFailures = this.readFailures || {})[fileId] = { status, message }; }
   stopFailing() { this.alwaysFail = null; this.failures = []; }
 
@@ -111,7 +112,8 @@ class FakeGoogle {
     this.requests.push({ method: req.method(), path: decodeURIComponent(url.pathname) + url.search, phone: phone.name });
     try {
       const readOf = /^\/v4\/spreadsheets\/([^/:]+)\/values:batchGet$/.exec(url.pathname);
-      const failure = this.failures.shift() || this.alwaysFail || (readOf && this.readFailures && this.readFailures[decodeURIComponent(readOf[1])]);
+      const yearCellOnly = readOf && url.searchParams.getAll('ranges').join() === 'Баланс!B1';
+      const failure = this.failures.shift() || this.alwaysFail || (readOf && !yearCellOnly && this.readFailures && this.readFailures[decodeURIComponent(readOf[1])]);
       if (failure) throw new ApiError(failure.status, failure.message || 'fake failure');
       const auth = req.headers()['authorization'] || '';
       const tok = this.tokens.get(auth.replace(/^Bearer /, ''));

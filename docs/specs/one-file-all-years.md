@@ -53,6 +53,9 @@ One file holds all years. Tabs and columns as today, except:
 
 - **The year cell is Баланс!B1**, next to the title. It picks which year Баланс shows; the author changes it in
   Sheets, and the app never writes it.
+- B1 is a strict dropdown of the years that have data (added at the author's review of the template, 2026-12-09):
+  the list is worked out on Категории from the three "Година и месец" columns, newest first, and always includes the
+  current year.
 - A year in Баланс!B1 is also how the app tells the one-file layout from a yearly file (which has nothing there).
 - Every formula matches by **year and month** (today they match the month number in row 3 only, which would add up
   all Januaries).

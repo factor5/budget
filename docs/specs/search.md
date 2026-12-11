@@ -1,6 +1,7 @@
 # Spec: Search
 
 Status: agreed, 2026-11-28. Roadmap item: **Seeing where the money goes → Search**.
+Changed by [one file for all years](one-file-all-years.md) (2026-12-11): every year in the file is searched.
 
 ## Why
 
@@ -10,8 +11,8 @@ already on the phone, so the app can find them instantly, even offline.
 
 ## What it searches
 
-- **This year's expenses only** (Записи in the open file). Income and deposits aren't listed on
-  Последни and can't be edited in the app, so they stay out. Other years are other files and are not searched.
+- **Every year's expenses** (Записи in the one file, which holds all years). Income and deposits aren't listed on
+  Последни and can't be edited in the app, so they stay out.
 - **Two fields: the note and the car.** Category is not matched: it has its own filter.
 - **Matching:** ignores case and finds part of a word, so "гум" finds "гуми" and "гума".
   Several words must **all** appear, in any order: "гуми тойота" finds entries whose note or car
@@ -32,7 +33,7 @@ On **Последни**, the filters are:
 
 To fit the row:
 
-- Month choices show the month without the year: **Септември**, not "Септември 2026". The year is always the open file's.
+- Month choices show the month without the year: **Септември**, not "Септември 2026". They are this calendar year's.
 - The category dropdown's first choice reads **Всички** (EN **All**). Screen readers still hear "Категория".
 
 ## Behaviour
@@ -40,8 +41,8 @@ To fit the row:
 - **Live:** the list updates with every letter typed. There's no Search button. Only the list under the
   filters redraws, so the keyboard stays open and the cursor stays where it was.
 - **With the month filters:**
-  - Month **Последни** and text in the box: the **whole year** is searched, with no 80-entry limit.
-    While the box has text, that choice reads **Цялата година** (EN **Whole year**).
+  - Month **Последни** and text in the box: **every year** is searched, with no 80-entry limit.
+    While the box has text, that choice reads **Всички години** (EN **All years**).
   - A month chosen: only that month is searched.
   - A category chosen: results are narrowed to it as well.
 - **Results** look like the normal list: newest first, grouped by day with day totals. Above them the
@@ -49,7 +50,7 @@ To fit the row:
   note and car line.
 - **Header:** while the box has text the title is **Записи**, as with the other filters.
 - **Nothing found:** **Нищо не съвпада с „гуми“.** (EN *Nothing matches "гуми".*). If a month or
-  category is also chosen, a **Търси в цялата година** (EN **Search the whole year**) button resets both
+  category is also chosen, a **Търси във всички години** (EN **Search all years**) button resets both
   and keeps the text.
 - **How long the text stays:** while the app is open, also across tabs and after changing or deleting
   an entry from the results. It's cleared by the ✕ and when the app is started again.
@@ -71,7 +72,7 @@ for the existing 80-entry Последни list. Typing stays smooth; the keyboa
 
 ## Out of scope
 
-- Income and deposits, and other years' files.
+- Income and deposits.
 - Matching category names, amounts or dates.
 - Latin-to-Cyrillic matching, and word-form matching beyond "part of a word".
 - Remembering the search after the app is closed.

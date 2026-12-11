@@ -35,7 +35,7 @@ test('the demo has no sheet settings, and Exit demo goes back to the real app un
   const phone = await newPhone({ demo: true });
   await phone.addExpense({ amount: 12, category: 'храна' });
   await phone.goTo('settings');
-  await expect(phone.screen().getByRole('button', { name: 'New year from template' })).toHaveCount(0);
+  await expect(phone.screen().getByRole('button', { name: 'Change sheet' })).toHaveCount(0);
   await expect(phone.screen().getByRole('button', { name: 'Sign out of Google' })).toHaveCount(0);
   await phone.screen().getByRole('link', { name: 'Exit demo' }).click();
   await expect(phone.screen()).toContainText('Connect your sheet');
@@ -49,4 +49,17 @@ test('the demo keeps its entries apart from the real sheet', async ({ phone, new
   await phone.waitUntilSynced();
   expect(budget.expenses().map((e) => e.amount)).toEqual([1]);
   expect(await phone.subtitle()).toBe('March so far: 1 €');
+});
+
+// docs/specs/one-file-all-years.md, "Demo": three years in one sample file, with a retired category.
+test('the demo holds three years: search finds the oldest, and the retired category is only in the past', async ({ newPhone }) => {
+  const phone = await newPhone({ demo: true });
+  await phone.search('съединител');
+  expect(await phone.recentDays()).toEqual([{ day: 'May 12 2024', total: 230 }]);
+  await phone.clearSearch();
+  expect(await phone.recentCategoryChoices()).toContain('ипотека');
+  await phone.goTo('new');
+  expect(Object.values(await phone.allCategories()).flat()).not.toContain('ипотека');
+  await phone.fillEntry({ choice: 'гориво' });
+  expect((await phone.carChoices()).map((c) => c.car)).toEqual(['ML', 'Тойота']);
 });

@@ -2,6 +2,9 @@
 
 Status: agreed, 2026-12-07. Roadmap item: **Seeing where the money goes → Отчет calculated from the entries**.
 Step 1 of 2; step 2 is [one file for all years](one-file-all-years.md), which builds on this.
+Step 2 replaces two of the rules below: an entry now counts **by year and month** (not in the month of its date
+whatever year it says), and last year comes from the **same file**, not from last year's file. The current year is
+the calendar year, and the self-check compares the year in Баланс!B1.
 
 ## Why
 
