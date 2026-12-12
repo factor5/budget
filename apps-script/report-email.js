@@ -177,32 +177,29 @@ function monthlyEmail(data, y, m) {
   const n = monthlyNumbers(data, y, m);
   const title = MONTHS[m - 1] + ' ' + y;
   const subject = 'Разходи: ' + title;
-  if (n.empty) return mail(subject, [p('Няма записи за ' + title + '.')]);
+  const head = header(cap(title), 'Месечен отчет');
+  if (n.empty) return page(subject, head, [card(null, note('Няма записи за ' + title + '.'))], '');
   const s = n.statement;
   const RC = calc();
   const groupName = (g) => (g === RC.UNKNOWN ? TEXT.unknownGroup : g);
-  const parts = [
-    h2('Сметка на месеца'),
-    table([
-      ['Приходи', money(s.income)],
-      ['Разходи', money(s.spend)],
-      ['в т.ч. еднократни', money(s.oneOff), 'sub'],
-      ['редовни', money(s.regular), 'sub'],
-      ['Вложено в инвестиции', money(s.invested)],
-      ['Остават', money(s.left), 'total'],
+  const max = Math.max(1, ...n.groups.map((g) => Math.max(g.amount, g.avg)));
+  return page(subject, head, [
+    card('Сметка на месеца', [
+      line('Приходи', '+' + money(s.income), 'pos'),
+      line('Разходи', '−' + money(s.spend).replace('−', ''), 'neg'),
+      line('в т.ч. еднократни', money(s.oneOff), s.oneOff ? 'warn' : '', 'sub'),
+      line('редовни', money(s.regular), '', 'sub'),
+      line('Вложено в инвестиции', money(s.invested), '', 'sub'),
+      rule(),
+      line('Остават', money(s.left), s.left < 0 ? 'neg' : 'pos', 'total'),
     ]),
-    h2('Разходите в сравнение'),
-    table([
-      ['Средно за последните 12 месеца', money(n.avg12), null, diff(s.spend, n.avg12)],
-      ['Същият месец миналата година', money(n.lastYear), null, diff(s.spend, n.lastYear)],
-    ], ['', '', 'Разлика']),
-    h2('По групи'),
-    table(n.groups.map((g) => [groupName(g.name), money(g.amount), null, money(g.avg), signed(g.amount - g.avg)]), ['Група', 'Сега', 'Средно', 'Разлика']),
-    h2('Най-големите разходи'),
-    table(n.top.map((e) => [shortDate(e.date), money(e.amount), null, e.cat || TEXT.unknownGroup, e.note]), ['Дата', 'Сума', 'Категория', 'Бележка'], [0, 2, 3]),
-    p(TEXT.waiting, 'muted'),
-  ];
-  return mail(subject, parts);
+    card('Разходите в сравнение', [
+      compare('Средно за последните 12 месеца', n.avg12, s.spend),
+      compare('Същият месец миналата година', n.lastYear, s.spend),
+    ]),
+    card('По групи', n.groups.map((g) => groupRow(groupName(g.name), g.amount, g.avg, max)), legend('средно на месец')),
+    card('Най-големите разходи', n.top.map((e, i) => expenseRow(e, i === 0))),
+  ], TEXT.waiting);
 }
 
 function weeklyEmail(data, monday) {
@@ -212,19 +209,19 @@ function weeklyEmail(data, monday) {
   const [, m2, d2] = addDays(monday, 6).split('-').map(Number);
   const span = d1 + ' ' + MONTHS_SHORT[m1 - 1] + ' – ' + d2 + ' ' + MONTHS_SHORT[m2 - 1];
   const subject = 'Разходи: седмица ' + span;
-  if (n.empty) return mail(subject, [p('Няма записи за седмицата ' + span + '.')]);
-  return mail(subject, [
-    table([
-      ['Разходи за седмицата', money(n.spend), 'total'],
-      ['Средна седмица (последните 12 месеца)', money(n.avgWeek), null, diff(n.spend, n.avgWeek)],
+  const head = header('Седмица ' + span, 'Седмичен отчет');
+  if (n.empty) return page(subject, head, [card(null, note('Няма записи за седмицата ' + span + '.'))], '');
+  const max = Math.max(1, ...n.top.map((g) => g.amount));
+  return page(subject, head, [
+    card(null, [
+      line('Разходи за седмицата', money(n.spend), '', 'total'),
+      compare('Средна седмица (последните 12 месеца)', n.avgWeek, n.spend),
     ]),
-    h2('Най-много по групи'),
-    table(n.top.map((g) => [g.name === RC.UNKNOWN ? TEXT.unknownGroup : g.name, money(g.amount)])),
-    p(TEXT.waiting, 'muted'),
-  ]);
+    card('Най-много по групи', n.top.map((g) => groupRow(g.name === RC.UNKNOWN ? TEXT.unknownGroup : g.name, g.amount, null, max))),
+  ], TEXT.waiting);
 }
 
-/* ---------- formatting: small tables, readable in the Gmail app ---------- */
+/* ---------- formatting: the app's look, in tables and inline styles that the Gmail app keeps ---------- */
 
 const NBSP = ' ';
 // 1 240 €, as the app writes whole euros.
@@ -239,35 +236,168 @@ function diff(now, then) {
   return signed(now - then) + (pct == null ? '' : ' (' + (pct > 0 ? '+' : pct < 0 ? '−' : '') + Math.abs(pct) + '%)');
 }
 function shortDate(iso) { const [, m, d] = iso.split('-').map(Number); return d + ' ' + MONTHS_SHORT[m - 1]; }
-
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-const CELL = 'padding:4px 10px 4px 0;vertical-align:top;';
-function h2(text) { return { html: '<h3 style="margin:18px 0 6px;font-size:15px">' + esc(text) + '</h3>', text: '\n' + text.toUpperCase() }; }
-function p(text, kind) {
-  return { html: '<p style="margin:14px 0 0;' + (kind === 'muted' ? 'color:#666;font-size:12px' : '') + '">' + esc(text) + '</p>', text: '\n' + text };
+
+// The app's colours (styles.css), light, with the dark ones for mail apps that follow the phone's dark mode.
+const C = {
+  bg: '#F6F7F9', card: '#FFFFFF', ink: '#14181F', muted: '#5B6472', track: '#EEF0F3', line: '#D9DEE5',
+  accent: '#116A55', pos: '#116A55', neg: '#B42318', warn: '#8A3F06', over: '#B45309',
+  upBg: '#FEF3E2', up: '#8A3F06', downBg: '#E3F1EC', down: '#116A55',
+};
+const DARK = {
+  bg: '#0F1216', card: '#1A1F26', ink: '#E8ECF1', muted: '#9AA4B2', track: '#242A33', line: '#2F3742',
+  accent: '#178A6B', pos: '#5AD3AA', neg: '#FF8B7E', warn: '#F4B26A', over: '#E08A35',
+  upBg: '#3A2712', up: '#F4B26A', downBg: '#143A31', down: '#5AD3AA',
+};
+const FONT = 'Inter,system-ui,-apple-system,\'Segoe UI\',Roboto,Arial,sans-serif';
+const NUM = 'font-variant-numeric:tabular-nums;white-space:nowrap;';
+const DARK_CSS = '@media (prefers-color-scheme:dark){' +
+  'body,.x-bg{background:' + DARK.bg + '!important}.x-card{background:' + DARK.card + '!important}' +
+  '.x-ink{color:' + DARK.ink + '!important}.x-muted{color:' + DARK.muted + '!important}.x-pos{color:' + DARK.pos + '!important}' +
+  '.x-neg{color:' + DARK.neg + '!important}.x-warn{color:' + DARK.warn + '!important}.x-track{background:' + DARK.track + '!important}' +
+  '.x-fill{background:' + DARK.accent + '!important}.x-over{background:' + DARK.over + '!important}.x-mark{background:' + DARK.ink + '!important}.x-markb{border-color:' + DARK.ink + '!important}' +
+  '.x-rule{border-color:' + DARK.line + '!important}.x-up{background:' + DARK.upBg + '!important;color:' + DARK.up + '!important}' +
+  '.x-down{background:' + DARK.downBg + '!important;color:' + DARK.down + '!important}.x-head{background:' + DARK.accent + '!important}}';
+const tone = { pos: ['x-pos', C.pos], neg: ['x-neg', C.neg], warn: ['x-warn', C.warn], '': ['x-ink', C.ink] };
+
+// Every block is { html, text }: the formatted email and its plain-text twin.
+function page(subject, head, cards, foot) {
+  const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">' +
+    '<title>' + esc(subject) + '</title><style>' + DARK_CSS + '</style></head>' +
+    '<body class="x-bg" style="margin:0;padding:0;background:' + C.bg + '">' +
+    '<table role="presentation" class="x-bg" width="100%" cellpadding="0" cellspacing="0" style="background:' + C.bg + ';font-family:' + FONT + '">' +
+    '<tr><td align="center" style="padding:16px 12px 24px">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px">' +
+    [head].concat(cards).map((b) => '<tr><td style="padding:0 0 12px">' + b.html + '</td></tr>').join('') +
+    (foot ? '<tr><td class="x-muted" style="padding:4px 8px;color:' + C.muted + ';font-size:12px;line-height:1.5;text-align:center">' + esc(foot) + '</td></tr>' : '') +
+    '</table></td></tr></table></body></html>';
+  const text = [head].concat(cards).map((b) => b.text).filter(Boolean).join('\n\n') + (foot ? '\n\n' + foot : '');
+  return { subject, htmlBody: html, body: text.trim() };
 }
-// rows: [label, amount, kind ('sub' | 'total' | null), ...more cells]. Cells are right-aligned (amounts) except the
-// columns in `left` (by position among the shown cells).
-function table(rows, head, left = [0]) {
-  const cells = (r) => [r[0], r[1]].concat(r.slice(3));
-  const td = (v, i, kind, tag) => {
-    const style = CELL + (left.includes(i) ? 'text-align:left;' : 'text-align:right;white-space:nowrap;') +
-      (kind === 'total' ? 'font-weight:bold;border-top:1px solid #999;' : '') +
-      (kind === 'sub' ? 'color:#555;padding-left:14px;' : '') +
-      (tag === 'th' ? 'color:#666;font-weight:normal;font-size:12px;' : '');
-    return '<' + tag + ' style="' + style + '">' + esc(String(v == null ? '' : v).trim()) + '</' + tag + '>';
-  };
-  const html = '<table style="border-collapse:collapse;font-size:14px">' +
-    (head ? '<tr>' + head.map((v, i) => td(v, i, null, 'th')).join('') + '</tr>' : '') +
-    rows.map((r) => '<tr>' + cells(r).map((v, i) => td(v, i, r[2], 'td')).join('') + '</tr>').join('') + '</table>';
-  const text = rows.map((r) => cells(r).map((v) => String(v == null ? '' : v).trim()).filter(Boolean).join('  ')).join('\n');
-  return { html, text };
-}
-function mail(subject, parts) {
+
+function header(title, kind) {
   return {
-    subject,
-    htmlBody: '<div style="font-family:Arial,sans-serif;color:#222">' + parts.map((x) => x.html).join('') + '</div>',
-    body: parts.map((x) => x.text).join('\n').trim(),
+    html: '<table role="presentation" class="x-head" width="100%" cellpadding="0" cellspacing="0" style="background:' + C.accent + ';border-radius:18px">' +
+      '<tr><td style="padding:18px 20px;color:#FFFFFF">' +
+      '<div style="font-size:12px;letter-spacing:.6px;text-transform:uppercase;opacity:.8">Разходи · ' + esc(kind) + '</div>' +
+      '<div style="font-size:24px;font-weight:700;letter-spacing:-.3px;margin-top:4px">' + esc(title) + '</div></td></tr></table>',
+    text: '', // the subject says it
+  };
+}
+
+// A white card with a title (h2 as in the app) and rows; `aside` sits right of the title.
+function card(title, rows, aside) {
+  rows = [].concat(rows);
+  return {
+    html: '<table role="presentation" class="x-card" width="100%" cellpadding="0" cellspacing="0" style="background:' + C.card + ';border-radius:18px">' +
+      '<tr><td style="padding:16px 18px">' +
+      (title ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>' +
+        '<td class="x-ink" style="font-size:16px;font-weight:600;color:' + C.ink + ';padding-bottom:10px">' + esc(title) + '</td>' +
+        (aside ? '<td align="right" style="padding-bottom:10px">' + aside.html + '</td>' : '') + '</tr></table>' : '') +
+      rows.map((r) => r.html).join('') + '</td></tr></table>',
+    text: (title ? title.toUpperCase() + '\n' : '') + rows.map((r) => r.text).filter(Boolean).join('\n'),
+  };
+}
+
+function note(text) {
+  return { html: '<div class="x-ink" style="font-size:15px;color:' + C.ink + '">' + esc(text) + '</div>', text };
+}
+
+// A statement line, as on Отчет → Месец: kind 'sub' (smaller, indented, muted) or 'total' (the big number).
+function line(label, value, color, kind) {
+  const [cls, col] = tone[color || ''];
+  const sub = kind === 'sub', total = kind === 'total';
+  const labelStyle = sub ? 'font-size:13px;color:' + C.muted + ';padding-left:14px' : 'font-size:15px;color:' + C.ink + (total ? ';font-weight:600' : '');
+  const valueStyle = NUM + 'color:' + col + ';' + (total ? 'font-size:26px;font-weight:700;letter-spacing:-.5px' : sub ? 'font-size:13px;font-weight:500' : 'font-size:15px;font-weight:600');
+  return {
+    html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>' +
+      '<td class="' + (sub ? 'x-muted' : 'x-ink') + '" style="padding:3px 0;' + labelStyle + '">' + esc(label) + '</td>' +
+      '<td class="' + (sub && !color ? 'x-muted' : cls) + '" align="right" style="padding:3px 0;' + valueStyle + (sub && !color ? ';color:' + C.muted : '') + '">' + esc(value) + '</td>' +
+      '</tr></table>',
+    text: (sub ? '  ' : '') + label + '  ' + value,
+  };
+}
+
+function rule() {
+  return { html: '<div class="x-rule" style="border-top:1px solid ' + C.line + ';margin:8px 0 4px;font-size:0;line-height:0">&nbsp;</div>', text: '' };
+}
+
+// Spending against a reference: the reference's amount, and the difference as a chip (amber above, green below).
+function compare(label, then, now) {
+  const up = Math.round(now - then) > 0;
+  const chip = '<span class="' + (up ? 'x-up' : 'x-down') + '" style="display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;' + NUM +
+    'background:' + (up ? C.upBg : C.downBg) + ';color:' + (up ? C.up : C.down) + '">' + esc(diff(now, then)) + '</span>';
+  return {
+    html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 8px"><tr>' +
+      '<td><div class="x-muted" style="font-size:13px;color:' + C.muted + '">' + esc(label) + '</div>' +
+      '<div class="x-ink" style="font-size:17px;font-weight:600;color:' + C.ink + ';' + NUM + 'margin-top:2px">' + esc(money(then)) + '</div></td>' +
+      '<td align="right" valign="bottom" style="padding-left:8px">' + chip + '</td></tr></table>',
+    text: label + '  ' + money(then) + '  ' + diff(now, then),
+  };
+}
+
+// A group as on Отчет: name and amount, a bar (amber when above its average) with the average as a mark,
+// and under it the average and the difference.
+function groupRow(name, amount, avg, max) {
+  const has = avg != null;
+  const under = has ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>' +
+    '<td class="x-muted" style="font-size:12px;color:' + C.muted + ';' + NUM + '">средно ' + esc(money(avg)) + '</td>' +
+    '<td align="right" class="' + (Math.round(amount - avg) > 0 ? 'x-warn' : 'x-muted') + '" style="font-size:12px;font-weight:600;' + NUM +
+    'color:' + (Math.round(amount - avg) > 0 ? C.warn : C.muted) + '">' + esc(signed(amount - avg)) + '</td></tr></table>' : '';
+  return {
+    html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:2px 0 12px"><tr>' +
+      '<td class="x-ink" style="font-size:14px;font-weight:500;color:' + C.ink + ';padding-bottom:5px">' + esc(name) + '</td>' +
+      '<td class="x-ink" align="right" style="font-size:14px;font-weight:600;color:' + C.ink + ';' + NUM + 'padding-bottom:5px">' + esc(money(amount)) + '</td></tr>' +
+      '<tr><td colspan="2" style="padding-bottom:4px">' + bar(amount, avg, max) + '</td></tr>' +
+      (under ? '<tr><td colspan="2">' + under + '</td></tr>' : '') + '</table>',
+    text: name + '  ' + money(amount) + (has ? '  средно ' + money(avg) + '  ' + signed(amount - avg) : ''),
+  };
+}
+
+// The bar as table cells (the Gmail app drops positioned elements): fill and track, with the average as a 2px
+// border where the segment after it starts.
+function bar(amount, avg, max) {
+  const pct = (x) => Math.max(0, Math.min(100, x / max * 100));
+  const a = pct(amount);
+  const fill = avg != null && amount > avg ? ['x-over', C.over] : ['x-fill', C.accent];
+  const track = ['x-track', C.track];
+  const at = avg == null ? null : pct(avg);
+  // Cut points: the end of the fill, and the average; each segment is [from, to, colour].
+  const cuts = [...new Set([0, a, at, 100].filter((x) => x != null))].sort((x, y) => x - y);
+  const segs = [];
+  for (let i = 1; i < cuts.length; i++) if (cuts[i] - cuts[i - 1] >= 0.5) segs.push([cuts[i - 1], cuts[i], cuts[i] <= a ? fill : track]);
+  const markAfter = at == null ? -1 : segs.findIndex((x) => Math.abs(x[0] - at) < 0.01);
+  const markEnd = at != null && markAfter < 0 ? segs.length - 1 : -1; // the average at the end of the bar
+  const mark = 'solid ' + C.ink;
+  const cells = segs.map((x, i) => {
+    const r = (i === 0 ? 'border-top-left-radius:5px;border-bottom-left-radius:5px;' : '') +
+      (i === segs.length - 1 ? 'border-top-right-radius:5px;border-bottom-right-radius:5px;' : '');
+    const m = (i === markAfter && i > 0 ? 'border-left:2px ' + mark + ';' : '') + (i === markEnd ? 'border-right:2px ' + mark + ';' : '') +
+      (i === markAfter && i === 0 ? 'border-left:2px ' + mark + ';' : '');
+    return '<td class="' + x[2][0] + (m ? ' x-markb' : '') + '" width="' + (x[1] - x[0]).toFixed(1) + '%" height="10" style="background:' + x[2][1] + ';' + r + m + 'font-size:0;line-height:0">&nbsp;</td>';
+  });
+  return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="height:10px"><tr>' + cells.join('') + '</tr></table>';
+}
+
+function legend(text) {
+  return {
+    html: '<span class="x-muted" style="font-size:12px;color:' + C.muted + ';white-space:nowrap">' +
+      '<span class="x-mark" style="display:inline-block;width:2px;height:11px;background:' + C.ink + ';vertical-align:-1px;margin-right:5px"></span>' + esc(text) + '</span>',
+    text,
+  };
+}
+
+// One of the biggest expenses: category, then date and note; the amount on the right.
+function expenseRow(e, first) {
+  const sub = [shortDate(e.date), e.note].filter(Boolean).join(' · ');
+  return {
+    html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="x-rule" style="' + (first ? '' : 'border-top:1px solid ' + C.track + ';') + '"><tr>' +
+      '<td style="padding:8px 0"><div class="x-ink" style="font-size:14px;font-weight:500;color:' + C.ink + '">' + esc(e.cat || TEXT.unknownGroup) + '</div>' +
+      '<div class="x-muted" style="font-size:12px;color:' + C.muted + ';margin-top:2px">' + esc(sub) + '</div></td>' +
+      '<td class="x-ink" align="right" style="padding:8px 0 8px 10px;font-size:15px;font-weight:600;color:' + C.ink + ';' + NUM + '">' + esc(money(e.amount)) + '</td></tr></table>',
+    text: [shortDate(e.date), money(e.amount), e.cat || TEXT.unknownGroup, e.note].filter(Boolean).join('  '),
   };
 }
 
