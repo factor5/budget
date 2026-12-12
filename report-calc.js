@@ -1,11 +1,11 @@
 /* Разходи / Expenses: the counting by year and month behind Отчет, and behind the email report
    (docs/specs/apps-script-email-report.md). The app loads this file, and the same file is pasted into the Apps Script,
    so the two can't drift apart. Plain functions only: no screen, no texts, no window. */
-// eslint-disable-next-line no-unused-vars
 const ReportCalc = (function () {
   'use strict';
   const UNKNOWN = ''; // the group of expenses whose category is empty or not in Категории
   const yearOfIso = (iso) => Number(String(iso).slice(0, 4));
+  const monthOfIso = (iso) => Number(String(iso).slice(5, 7));
 
   // Twelve month statements of a year's entries. data: { entries, income, invest }, each a list of { date (ISO), amount,
   // and for expenses cat and oneOff }. cats: Категории as { name, group }. finished: how many months count for the
@@ -15,7 +15,7 @@ const ReportCalc = (function () {
     const names = [...new Set(cats.map((c) => c.group))];
     const ms = Array.from({ length: 12 }, () => ({ income: 0, spend: 0, oneOff: 0, invested: 0, unknown: 0, by: {} }));
     // By year and month, as Баланс does.
-    const at = (e) => (yearOfIso(e.date) === year ? ms[Number(String(e.date || '').slice(5, 7)) - 1] || null : null);
+    const at = (e) => (yearOfIso(e.date) === year ? ms[monthOfIso(e.date) - 1] || null : null);
     data.entries.forEach((e) => {
       const m = at(e); if (!m) return;
       const g = groupOf.has(e.cat) ? groupOf.get(e.cat) : UNKNOWN;
