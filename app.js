@@ -143,7 +143,7 @@
   // Kept by earlier versions (before Отчет was calculated from the entries, and last year's own file); nothing reads them.
   ['cache.balance', 'cache.lastYear', 'cache.lastYearEntries'].forEach((k) => store.del(K(k)));
   const thisYear = () => new Date().getFullYear();
-  const yearOfIso = (iso) => Number(String(iso).slice(0, 4));
+  const yearOfIso = ReportCalc.yearOfIso;
   const activeCats = () => (S.lists ? S.lists.cats.filter((c) => c.active !== false) : []);
   const layoutOk = () => demo || (!!backend.sheetId && S.layoutOk === backend.sheetId);
   const onOldLayout = () => !demo && !!backend.sheetId && S.oldLayout === backend.sheetId;
@@ -827,33 +827,8 @@
   // Calculated on the phone from the entries (Записи, Приходи, Инвестиции, waiting ones included) and the groups in
   // Категории (docs/specs/report-from-entries.md). When online, Отчет reads the sheet again and compares the
   // sheet's Баланс with the app's own numbers. Every year is in the one file (docs/specs/one-file-all-years.md).
-  const UNKNOWN = ''; // the group of expenses whose category is empty or not in Категории
-  // Twelve month statements of a year's entries. finished: how many months count for the group averages (0: none yet).
-  function calcYear(data, cats, finished, year) {
-    const groupOf = new Map(cats.map((c) => [c.name, c.group]));
-    const names = [...new Set(cats.map((c) => c.group))];
-    const ms = Array.from({ length: 12 }, () => ({ income: 0, spend: 0, oneOff: 0, invested: 0, unknown: 0, by: {} }));
-    // By year and month, as Баланс does.
-    const at = (e) => (yearOfIso(e.date) === year ? ms[Number(String(e.date || '').slice(5, 7)) - 1] || null : null);
-    data.entries.forEach((e) => {
-      const m = at(e); if (!m) return;
-      const g = groupOf.has(e.cat) ? groupOf.get(e.cat) : UNKNOWN;
-      m.spend += e.amount; if (e.oneOff) m.oneOff += e.amount;
-      if (g === UNKNOWN) m.unknown++;
-      m.by[g] = (m.by[g] || 0) + e.amount;
-    });
-    data.income.forEach((e) => { const m = at(e); if (m) m.income += e.amount; });
-    data.invest.forEach((e) => { const m = at(e); if (m) m.invested += e.amount; });
-    const avg = (g) => (finished ? ms.slice(0, finished).reduce((a, m) => a + (m.by[g] || 0), 0) / finished : null);
-    const avgs = new Map(names.concat(UNKNOWN).map((g) => [g, avg(g)]));
-    return ms.map((m) => {
-      const shown = names.concat(m.by[UNKNOWN] || avgs.get(UNKNOWN) ? [UNKNOWN] : []);
-      return {
-        income: m.income, spend: m.spend, oneOff: m.oneOff, regular: m.spend - m.oneOff, left: m.income - m.spend, invested: m.invested,
-        unknown: m.unknown, groups: shown.map((g) => ({ name: g, amount: m.by[g] || 0, avg: avgs.get(g) })),
-      };
-    });
-  }
+  // The counting itself is in report-calc.js, shared with the email report's Apps Script.
+  const { UNKNOWN, calcYear } = ReportCalc;
   // The entries as the phone has them, every year: the sheet's plus the ones still waiting to be sent.
   function phoneData() {
     const q = (k) => S.queue.filter((x) => x.kind === k).map((x) => x.entry);
