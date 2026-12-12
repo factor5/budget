@@ -110,6 +110,7 @@ Planned features and what's already done are in [ROADMAP.md](ROADMAP.md). Agreed
 |---|---|
 | `index.html`, `styles.css`, `app.js` | the screens and their behaviour |
 | `backend.js` | reading and writing the Google Sheet (and the demo data) |
+| `report-calc.js` | the counting behind Отчет, shared with the email report's Apps Script |
 | `config.js` | your three Google values (step 3) |
 | `manifest.webmanifest`, `sw.js`, `icons/` | what makes it installable and work offline |
 | `theme.js`, `i18n.js` | light/dark theme, and the Bulgarian and English texts |
