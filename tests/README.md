@@ -17,6 +17,8 @@ npm run test:headed                  # watch them run in a visible browser
 `tools/check.sh` runs the browser-free repository checks first and then these tests; that is what CI runs.
 The merge tool for one file for all years has its own plain Node tests, without a browser
 (`node --test tools/merge/*.test.js`, also run by `tools/check.sh fast`); see `tools/merge/README.md`.
+So does the email report's Apps Script (`node --test apps-script/*.test.js`, also in `tools/check.sh fast`), against
+fake spreadsheet, mail and clock objects in `apps-script/report-email.test.js`.
 They also run on GitHub on every push (`.github/workflows/tests.yml`). When one fails there,
 the run's **playwright-report** download has a trace: open it with `npx playwright show-trace <trace.zip>`
 to step through what the browser showed.
