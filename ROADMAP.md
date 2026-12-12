@@ -10,6 +10,7 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 
 - [ ] **Apps Script backend (server).** A Google Apps Script tied to the sheet does the reading and writing; the phone talks to it and stays signed in the way Gmail does. Free and runs in the author's own Google account, but about 1–2 s per call. Deciding on it (or on the cloud function below) comes before the server ideas further down.
   *Parked (2026-12-07).* Decided so far: Apps Script, not a cloud function, for timed jobs; attached to the current file (the one file after the merge), code kept in the repo and pasted into the script editor; the phone keeps talking to Google directly. An Apps Script web app probably can't keep the phone signed in (browsers withhold the Google login cookie from github.io), so it doesn't solve the sign-in. Picked up when a timed job becomes a priority.
+  *Un-parked (2026-12-12)* for timed jobs that report by email: spec [docs/specs/apps-script-email-report.md](docs/specs/apps-script-email-report.md), with the monthly report as the first job.
 - [ ] **Cloud function backend (server).** A small cloud function (for example Cloudflare Workers) instead of or next to Apps Script: faster, and needed for push notifications and outside APIs. Means keeping Google refresh tokens and financial data on a server the author maintains.
 - [ ] **Staying signed in for months (server).** Through either backend, so Google's hourly window goes away for good.
 
@@ -38,6 +39,7 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 - [ ] **Monday summary.** On the first open of a week: "Last week: 312 €, mostly Храна."
 - [ ] **Reminders (server).** Push notifications: "Ток not entered yet this month", "3 entries waiting on the phone", "nothing entered for 3 days".
 - [ ] **Monthly report by email (server).** On the 1st: last month's statement compared with the average and with last year. Apps Script can send it.
+  *Spec agreed (2026-12-12):* [docs/specs/apps-script-email-report.md](docs/specs/apps-script-email-report.md), with a weekly email and settings in Настройки.
 - [ ] **Unusual spending alert (server).** A daily check: "Храна is 40% above usual this month."
 
 ### Catching mistakes
