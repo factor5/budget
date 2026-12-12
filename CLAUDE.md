@@ -11,6 +11,7 @@ Read before you change an area: `README.md` (what the app does and how it maps t
 | `report-calc.js` | the counting by year and month behind Отчет; plain functions only, also pasted into the Apps Script |
 | `i18n.js` | every text, Bulgarian (`bg`, primary) and English (`en`) |
 | `theme.js`, `sw.js`, `version.js`, `manifest.webmanifest`, `icons/` | theme, offline cache (`VERSION`, `SHELL`), the version Настройки shows (raised with `VERSION` by `tools/bump.js`), install |
+| `apps-script/` | the email report's Apps Script (pasted into the sheet by hand, not served), its Node tests and setup steps |
 | `config.js` | the author's real Google values (not secret). Don't edit it. |
 
 ## Git and pull requests

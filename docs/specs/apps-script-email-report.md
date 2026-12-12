@@ -32,7 +32,9 @@ their own specs: reminders and alerts by email, recurring entries, asking the bu
 - **Permissions it asks for:**
   - reading this spreadsheet only (`spreadsheets.currentonly`);
   - sending email as the author (`script.send_mail`);
-  - managing its own timer (`script.scriptapp`).
+  - managing its own timer (`script.scriptapp`);
+  - knowing the author's address to send to (`userinfo.email`). Added in the build: Apps Script needs it to read the
+    account's email address.
 - If a run fails, Google's own "script failure" email reaches the author. The script adds nothing of its own.
 
 ## Counting: one shared file

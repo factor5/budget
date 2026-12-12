@@ -95,6 +95,7 @@ The file holds every year, so there's nothing to do on 1 January in the app. In 
 - **Search** on **Последни** looks through every year's notes and cars, also offline.
 - **Offline.** Отчет works fully offline from the entries kept on the phone, waiting entries included; entries from another phone appear after the next refresh. Entries saved without internet show as waiting (top right and on **Последни**). They are sent automatically when the phone is back online, or when you tap the waiting badge.
 - **Sign-in stops working after 7 days?** Apps in Google's "Testing" mode can ask you to sign in again weekly. To avoid it: **OAuth consent screen → Publish app**. Because the app only asks for access to files you pick, Google doesn't require a review.
+- **Email report.** A small Apps Script attached to the sheet can email you a report on the month just ended (on the 2nd, at 8:00) and, if you switch it on, a short one every Monday. You set it up once from a computer; the steps are in [`apps-script/README.md`](apps-script/README.md). Its settings are on the sheet's **Имейл** tab.
 - **Language.** **Настройки → Език** switches the app between Bulgarian and English. Category names stay as they are in the sheet.
 - **Changing the app later.** On a new branch from the latest `main`, edit the files, run `node tools/bump.js` (it raises the app version in `sw.js` and `version.js`), run `tools/check.sh`, and open a pull request. `main` is linear and merges by rebase only. The phone picks up the new version the next time the app opens with internet; the version it runs shows at the bottom of **Настройки** ("Версия 16").
 - **Working with AI agents.** The rules are in [`CLAUDE.md`](CLAUDE.md) (also `AGENTS.md`), enforced by the hooks in `.claude/settings.json` and by the checks in `tools/`, which CI runs too.
@@ -115,6 +116,7 @@ Planned features and what's already done are in [ROADMAP.md](ROADMAP.md). Agreed
 | `manifest.webmanifest`, `sw.js`, `icons/` | what makes it installable and work offline |
 | `theme.js`, `i18n.js` | light/dark theme, and the Bulgarian and English texts |
 | `tests/`, `package.json`, `playwright.config.js` | automated tests, for when you change the app (not needed on the phone) |
+| `apps-script/` | the email report's Apps Script, pasted into the sheet's script editor ([setup](apps-script/README.md)) |
 | `tools/` | `check.sh` (every check and test), `bump.js` (raise the app version) |
 | `CLAUDE.md`, `AGENTS.md`, `.claude/` | rules, hooks and skills for AI agents |
 
