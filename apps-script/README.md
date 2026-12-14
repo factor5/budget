@@ -21,14 +21,21 @@ account. The design is in [docs/specs/apps-script-email-report.md](../docs/specs
 3. Rename `Code.gs` to `report-calc` and replace its contents with the repo's **`report-calc.js`, unchanged**.
 4. **+** → **Script**, name it `report-email`, and paste **`report-email.js`** into it.
 5. **Save** (Ctrl+S).
-6. In the toolbar, choose the function **`setup`** and press **Run**. Google asks for permission:
+6. In the toolbar, choose the function **`setup`** and press **Run**. Google asks for permission in a window of
+   its own:
    - **Review permissions** → choose your account.
-   - "Google hasn't verified this app": **Advanced → Go to … (unsafe)**. It's your own script.
-   - Allow what it asks for:
-     - see and edit the spreadsheet it's attached to (it only reads, and writes its own rows 5–7 in Имейл);
-     - send email as you (only to you);
-     - manage its own timer;
-     - see your email address (to know where to send).
+   - **"Google hasn't verified this app"**: click **Go to … (unsafe)**, the link in the red box (on older screens
+     it's under **Advanced**). The "developer" it names is your own account: the script is yours and was never sent
+     to Google for review, so Google shows this for every personal script.
+   - **"Select what … can access"**: tick **Select all**, so all three boxes are ticked, then **Continue**:
+     - *View and manage spreadsheets that this application has been installed in*: reading this file, and
+       writing its own rows 5–7 in Имейл. It reaches no other file;
+     - *Send email as you*: the reports, only to you;
+     - *Allow this application to run when you are not present*: the hourly timer.
+
+     All three are needed: without email nothing is sent, and without the last one `setup` can't install the
+     timer. Your email address (where the reports go) isn't on the list: Google grants it as basic account info.
+   - The Execution log ends with **Execution completed**.
 7. Check: ⏰ **Triggers** (left) shows one trigger, `hourly`, "Time-based", every hour.
 
 To get a report at once, tick **Изпрати месечния отчет сега** (Имейл!B5). Within the hour last month's report
