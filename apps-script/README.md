@@ -36,10 +36,19 @@ account. The design is in [docs/specs/apps-script-email-report.md](../docs/specs
      All three are needed: without email nothing is sent, and without the last one `setup` can't install the
      timer. Your email address (where the reports go) isn't on the list: Google grants it as basic account info.
    - The Execution log ends with **Execution completed**.
-7. Check: ⏰ **Triggers** (left) shows one trigger, `hourly`, "Time-based", every hour.
+7. **Check the timer:** ⏰ **Triggers** (left) shows exactly one row: function `hourly`, "Time-based", every hour.
+   If the list is empty, run `setup` again.
+8. **Send a test email**, without waiting for the hour:
+   1. In the sheet, on the **Имейл** tab, tick **B5** (Изпрати месечния отчет сега).
+   2. Back in the editor, switch the toolbar's function from `setup` to **`hourly`** and press **Run**. This does
+      exactly what the timer does every hour.
+   3. Within a minute **Разходи: <last month>** arrives in Gmail, and B5 is unticked again. If nothing arrives,
+      **Executions** (left) shows the run and its error.
 
-To get a report at once, tick **Изпрати месечния отчет сега** (Имейл!B5). Within the hour last month's report
-arrives and the tick clears. This doesn't count as the scheduled email.
+   The test doesn't count as the scheduled email: the next one still comes on the day in B3 (the 2nd), around 8:00.
+
+That's all. From then on the monthly report comes by itself; tick **B4** for the Monday report too. Any time you
+want last month's report at once, tick B5: it arrives within the hour (or at once, if you run `hourly` as above).
 
 ## Changing it later
 
