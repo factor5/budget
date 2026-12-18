@@ -102,6 +102,17 @@ class Budget {
     return this;
   }
 
+  /** Deletes the income row matching all the given fields (another phone, or the sheet itself). */
+  deleteIncome(match) {
+    const tab = this.s.tab(TABS.income);
+    for (let r = 1; r < tab.usedRows; r++) {
+      const [date, amount, source, note] = Array.from({ length: 4 }, (_, c) => tab.get(r, c));
+      if (date == null || date === '') continue;
+      if (matches({ date: fromSerial(date), amount, source, note: note || '' }, match)) { tab.spliceRows(r, 1); return this; }
+    }
+    throw new Error('No income like ' + JSON.stringify(match) + ' in ' + this.title);
+  }
+
   editExpense(match, changes) {
     const r = this.expenseRowIndex(match);
     const current = this.expenses().find((x) => matches(x, match));

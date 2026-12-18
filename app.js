@@ -136,7 +136,11 @@
     reportError: null,
     reportBlocked: null, // 'offline' | 'noaccess': why the last read couldn't happen
     connectForm: { url: '', key: '', error: '' }, // Настройки → Връзка as typed, kept when connecting fails
+    // Последни's side: 'expense', 'income' or 'invest'. Remembered, and set by each save on Нов
+    // (docs/specs/edit-income-deposits.md).
+    recentKind: ['expense', 'income', 'invest'].includes(store.get(K('recentKind'))) ? store.get(K('recentKind')) : 'expense',
     editing: null,
+    editingKind: 'expense',
     confirmDelete: false,
     installEvent: null,
   };
@@ -147,6 +151,8 @@
   // Where the phone keeps each kind of entry: S.entries, S.income or S.invest (and their cache.* copies).
   const listOf = (kind) => (kind === 'expense' ? 'entries' : kind);
   const queuedAdds = (kind) => S.queue.filter((q) => isAdd(q) && q.kind === kind);
+  const KINDS = ['expense', 'income', 'invest'];
+  function setRecentKind(kind) { S.recentKind = kind; store.set(K('recentKind'), kind); }
   // Kept by earlier versions (before Отчет was calculated from the entries, and last year's own file); nothing reads them.
   ['cache.balance', 'cache.lastYear', 'cache.lastYearEntries'].forEach((k) => store.del(K(k)));
   const thisYear = () => new Date().getFullYear();
@@ -240,13 +246,14 @@
   // What one read of the sheet brought: kept on the phone for offline use. Баланс came in the same read,
   // so the self-check is worked out again here (a fixed cause clears the note at once).
   function keepSheet(d) {
-    S.lists = d.lists; S.entries = withWaitingChanges(d.entries); S.income = d.income; S.invest = d.invest;
+    S.lists = d.lists;
+    S.entries = withWaitingChanges('expense', d.entries); S.income = withWaitingChanges('income', d.income); S.invest = withWaitingChanges('invest', d.invest);
     S.check = d.balance ? selfCheck(d) : null;
     store.set(K('cache.lists'), d.lists); store.set(K('cache.entries'), S.entries);
-    store.set(K('cache.income'), d.income); store.set(K('cache.invest'), d.invest);
+    store.set(K('cache.income'), S.income); store.set(K('cache.invest'), S.invest);
   }
 
-  // A waiting edit or delete of an expense, made on the phone's list at once: the row that holds the entry (its own,
+  // A waiting edit or delete (of an expense, income or a deposit), made on the phone's list at once: the row that holds the entry (its own,
   // or the nearest holding the same entry, as the script finds it), changed or taken out with the rows below moving up.
   function changeLocally(list, q) {
     const o = q.orig;
@@ -257,8 +264,8 @@
     if (q.op === 'update') { const out = list.slice(); out[i] = Object.assign({ row }, q.entry); return out; }
     return list.filter((_, j) => j !== i).map((x) => (x.row > row ? Object.assign({}, x, { row: x.row - 1 }) : x));
   }
-  // The sheet's expenses as read, with the edits and deletes still waiting on the phone.
-  const withWaitingChanges = (entries) => S.queue.filter((q) => !isAdd(q) && q.kind === 'expense').reduce(changeLocally, entries);
+  // One kind of the sheet's entries as read, with the edits and deletes still waiting on the phone.
+  const withWaitingChanges = (kind, entries) => S.queue.filter((q) => !isAdd(q) && q.kind === kind).reduce(changeLocally, entries);
 
   let flushing = false, flushRun = null;
   // Where each sent entry went, by queue id, so Undo can find the row (this session only).
@@ -275,6 +282,7 @@
   async function sendQueue() {
     flushing = true; renderSync();
     let sent = 0, moved = false;
+    const touched = new Set(); // the kinds whose rows may have moved: read again below
     try {
       while (S.queue.length) {
         const q = S.queue[0];
@@ -282,7 +290,7 @@
         try { row = await backend.send(q); } catch (e) {
           // Another phone changed or deleted the entry: this change is dropped and the list read again (below).
           if (!(e.code === 'moved' && !isAdd(q))) throw e;
-          S.queue.shift(); saveQueue(); moved = true;
+          S.queue.shift(); saveQueue(); moved = true; touched.add(q.kind);
           toast(e.message, 4000);
           continue;
         }
@@ -290,23 +298,27 @@
           sentRows[q.id] = row;
           S[listOf(q.kind)].push(Object.assign({ row }, q.entry));
         }
-        S.queue.shift(); saveQueue(); sent++;
+        S.queue.shift(); saveQueue(); sent++; touched.add(q.kind);
       }
     } catch (e) { handleError(e); }
     flushing = false;
     store.set(K('cache.entries'), S.entries); store.set(K('cache.income'), S.income); store.set(K('cache.invest'), S.invest);
-    if (sent || moved) reloadEntries();
+    if (touched.size) reloadEntries([...touched]);
     staleReport();
     renderSync(); renderSubtitle();
     if (S.view === 'recent' || S.view === 'month') renderMain();
     return sent;
   }
 
-  // Re-read the entries so row numbers match the sheet (others may have added or deleted rows).
-  async function reloadEntries() {
+  // Re-read these kinds of entries so row numbers match the sheet (others may have added or deleted rows).
+  async function reloadEntries(kinds) {
     if (demo || !backend.ready || !navigator.onLine) return;
     try {
-      S.entries = withWaitingChanges(await backend.loadEntries()); store.set(K('cache.entries'), S.entries);
+      for (const kind of kinds) {
+        const list = listOf(kind);
+        S[list] = withWaitingChanges(kind, await backend.loadEntries(kind)); store.set(K('cache.' + list), S[list]);
+      }
+      staleReport();
       renderSubtitle(); if (S.view === 'recent' && !S.editing) renderMain();
     } catch (e) { if (e && e.code === 'no-access') renderSync(); /* otherwise the next refresh catches up */ }
   }
@@ -364,11 +376,12 @@
   }
 
   /* ---------- header ---------- */
-  function monthSpent(m) {
+  // This month's total of one kind so far: spending, income or deposits, waiting entries included.
+  function monthSum(kind, m) {
     const y = new Date().getFullYear();
     const pref = y + '-' + String(m).padStart(2, '0');
-    const fromSheet = S.entries.filter((e) => e.date.startsWith(pref)).reduce((s, e) => s + e.amount, 0);
-    const queued = queuedAdds('expense').filter((q) => q.entry.date.startsWith(pref)).reduce((s, q) => s + q.entry.amount, 0);
+    const fromSheet = S[listOf(kind)].filter((e) => e.date.startsWith(pref)).reduce((s, e) => s + e.amount, 0);
+    const queued = queuedAdds(kind).filter((q) => q.entry.date.startsWith(pref)).reduce((s, q) => s + q.entry.amount, 0);
     return fromSheet + queued;
   }
   function renderSubtitle() {
@@ -376,7 +389,10 @@
     const titles = { add: t(S.mode === 'income' ? 'titleIncome' : S.mode === 'invest' ? 'titleInvest' : 'titleExpense'), recent: t((S.recentMonth || S.recentCat || searchWords().length) ? 'titleEntries' : 'titleRecent'), month: '', settings: t('titleSettings') };
     $('#title').textContent = S.view === 'month' ? t('titleReport', { year: thisYear() }) : titles[S.view];
     const sub = $('#subtitle');
-    if ((S.view === 'add' || S.view === 'recent') && backend.hasSheet) sub.textContent = t('soFar', { month: cap(MONTHS[m - 1]), sum: money0(monthSpent(m)) });
+    if ((S.view === 'add' || S.view === 'recent') && backend.hasSheet) {
+      // Нов always shows the spending; Последни the kind on its side.
+      sub.textContent = t('soFar', { month: cap(MONTHS[m - 1]), sum: money0(monthSum(S.view === 'recent' ? S.recentKind : 'expense', m)) });
+    }
     else if (S.view === 'settings' && backend.hasSheet) sub.textContent = backend.sheetName;
     else sub.textContent = '';
   }
@@ -557,6 +573,7 @@
     const label = money(amount) + ' · ' + S.cat + (entry.date !== todayIso() ? ' · ' + dayShort(entry.date) : '');
     const op = { id: uid(), op: 'append', kind: S.mode, entry };
     S.queue.push(op); saveQueue();
+    setRecentKind(S.mode); // Последни opens on what was just saved
     S.amount = '0'; S.note = ''; S.oneOff = false;
     if (!S.datePicked) { S.date = todayIso(); S.olderOk = null; }
     if (!S.keepCat) S.cat = null;
@@ -591,7 +608,7 @@
         if (i >= 0) S[list].splice(i, 1);
         if (at > 0) S[list] = S[list].map((x) => (x.row > at ? Object.assign({}, x, { row: x.row - 1 }) : x));
         store.set(K('cache.' + list), S[list]);
-        if (op.kind === 'expense') reloadEntries();
+        reloadEntries([op.kind]);
       }
     } catch (e) {
       toast(t(op.kind === 'expense' ? 'undoFailedExpense' : op.kind === 'income' ? 'undoFailedIncome' : 'undoFailedInvest'), UNDO_MS);
@@ -714,7 +731,14 @@
           h('div', { class: 'd' }, t('pendingHint'))),
         navigator.onLine ? h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;padding:0 12px', onclick: () => flush() }, t('send')) : null));
     }
-    const all = recentAll();
+    // Разходи | Приходи | Инвестиции: switching keeps the month and the search, and clears the second picker
+    // (its names differ per kind).
+    const kind = S.recentKind;
+    const sideBtn = (k, label) => h('button', { type: 'button', 'aria-pressed': String(kind === k),
+      onclick: () => { if (k === kind) return; setRecentKind(k); S.recentCat = ''; S.recentShown = PAGE; render(); } }, label);
+    wrap.prepend(h('div', { class: 'seg recent-side', role: 'group', 'aria-label': t('recentSide') },
+      ...KINDS.map((k) => sideBtn(k, t({ expense: 'sideExpense', income: 'sideIncome', invest: 'sideInvest' }[k])))));
+    const all = recentAll(kind);
     // The month choices are this year's; search and the category filter cover every year.
     const year = thisYear(), lastMonth = new Date().getMonth() + 1;
     const rm = S.recentMonth || 0, rc = S.recentCat || '';
@@ -722,15 +746,17 @@
     const monthSel = h('select', { class: 'input', 'aria-label': t('month'), onchange: (ev) => setMonth(Number(ev.target.value)) },
       h('option', { value: '0', selected: rm === 0 ? 'selected' : null }, t(searchWords().length ? 'allYears' : 'latest')),
       Array.from({ length: lastMonth }, (_, i) => lastMonth - i).map((m) => h('option', { value: String(m), selected: rm === m ? 'selected' : null }, cap(MONTHS[m - 1]))));
+    // The names used in this kind's entries, in Категории's order, then any old names.
     const usedCats = [...new Set(all.map((e) => e.cat).filter(Boolean))];
-    const ordered = S.lists.cats.map((c) => c.name).filter((n) => usedCats.includes(n)).concat(usedCats.filter((n) => !S.lists.cats.some((c) => c.name === n)));
-    const catSel = h('select', { class: 'input', 'aria-label': t('category'), onchange: (ev) => { S.recentCat = ev.target.value; S.recentShown = PAGE; render(); } },
+    const listed = kindNames(kind);
+    const ordered = listed.filter((n) => usedCats.includes(n)).concat(usedCats.filter((n) => !listed.includes(n)));
+    const catSel = h('select', { class: 'input', 'aria-label': t(pickerKey(kind)), onchange: (ev) => { S.recentCat = ev.target.value; S.recentShown = PAGE; render(); } },
       h('option', { value: '', selected: rc === '' ? 'selected' : null }, t('allShort')),
       ordered.map((n) => h('option', { value: n, selected: rc === n ? 'selected' : null }, n)));
     const results = h('div', { class: 'results' });
     const clearBtn = h('button', { type: 'button', class: 'search-clear', 'aria-label': t('clearSearch'), hidden: !S.recentQuery || null }, svg(ICON.x));
     const box = h('input', { id: 'recent-search', class: 'input', type: 'search', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false',
-      placeholder: t('searchPh'), 'aria-label': t('searchPh'), value: S.recentQuery || '' });
+      placeholder: t(kind === 'expense' ? 'searchPh' : 'searchNotesPh'), 'aria-label': t(kind === 'expense' ? 'searchPh' : 'searchNotesPh'), value: S.recentQuery || '' });
     const onQuery = () => {
       S.recentQuery = box.value; S.recentShown = PAGE;
       clearBtn.hidden = !box.value;
@@ -752,10 +778,16 @@
     wrap.append(results, h('p', { class: 'tiny muted', style: 'margin:2px 4px 0' }, t('recentHint')));
     return wrap;
   }
-  // Waiting entries first, then the sheet's, newest first.
-  function recentAll() {
-    return queuedAdds('expense').map((q) => Object.assign({ pending: true }, q.entry))
-      .concat(S.entries.slice().sort((a, b) => (b.date === a.date ? b.row - a.row : b.date < a.date ? -1 : 1)));
+  // The names Категории lists for a kind: categories, income sources or investment types.
+  function kindNames(kind) {
+    if (!S.lists) return [];
+    return kind === 'income' ? S.lists.incomeSources : kind === 'invest' ? S.lists.investTypes : S.lists.cats.map((c) => c.name);
+  }
+  const pickerKey = (kind) => (kind === 'income' ? 'source' : kind === 'invest' ? 'type' : 'category');
+  // One kind's entries: waiting ones first, then the sheet's, newest first.
+  function recentAll(kind) {
+    return queuedAdds(kind).map((q) => Object.assign({ pending: true }, q.entry))
+      .concat(S[listOf(kind)].slice().sort((a, b) => (b.date === a.date ? b.row - a.row : b.date < a.date ? -1 : 1)));
   }
   // The list under the filters. Redrawn on its own while typing, so the search box keeps focus.
   function fillRecentList(box, all, year, lastMonth) {
@@ -783,19 +815,22 @@
     items = items.slice(0, cut);
     const byDay = [];
     items.forEach((e) => { const last = byDay[byDay.length - 1]; if (last && last.date === e.date) last.items.push(e); else byDay.push({ date: e.date, items: [e] }); });
-    const open = (e) => { if (document.activeElement && document.activeElement.id === 'recent-search') document.activeElement.blur(); openEdit(e); };
+    const kind = S.recentKind;
+    const open = (e) => { if (document.activeElement && document.activeElement.id === 'recent-search') document.activeElement.blur(); openEdit(e, kind); };
+    // Expenses are coloured by group; income and deposits have one colour each (sources have no groups).
+    const toneOf = (e) => (kind === 'income' ? ['var(--accent-soft)', 'var(--accent-text)'] : kind === 'invest' ? ['var(--t-invest-bg)', 'var(--t-invest)'] : TONE[groupOf(e.cat)] || TONE['Други']);
     byDay.forEach((d) => {
       const total = d.items.reduce((s, e) => s + e.amount, 0);
       out.push(h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
         h('div', { class: 'day-head' }, h('span', null, dayLabel(d.date)), h('span', null, money(total))),
         h('ul', { class: 'list' }, d.items.map((e) => {
-          const g = groupOf(e.cat); const tone = TONE[g] || TONE['Други'];
+          const tone = toneOf(e);
           const parts = [e.car ? marked(e.car, words) : null, e.oneOff ? t('oneOffLower') : '', e.note ? marked(e.note, words) : null, e.pending ? t('waitingConn') : ''].filter((p) => p && p.length);
           const sub = parts.length ? parts.flatMap((p, i) => (i ? [' · '].concat(p) : [].concat(p))) : [t('noNote')];
           return h('li', null, h('button', { type: 'button', class: 'item', disabled: e.pending || null, onclick: e.pending ? null : () => open(e) },
             h('span', { class: 'badge', 'aria-hidden': 'true', style: 'background:' + tone[0] + ';color:' + tone[1] }, (e.cat || '?').charAt(0).toUpperCase()),
             h('span', { class: 'mid' }, h('span', { class: 'cat' }, e.cat), h('span', { class: 'sub' }, sub)),
-            h('span', { class: 'amt' }, money(e.amount))));
+            kind === 'income' ? h('span', { class: 'amt plus' }, '+' + money(e.amount)) : h('span', { class: 'amt' }, money(e.amount))));
         }))));
     });
     if (count > cut) {
@@ -805,11 +840,12 @@
     box.replaceChildren(...out);
   }
 
-  function openEdit(e) {
-    S.editing = Object.assign({}, e); S.editingOrig = Object.assign({}, e); S.confirmDelete = false;
+  function openEdit(e, kind) {
+    S.editing = Object.assign({}, e); S.editingOrig = Object.assign({}, e); S.editingKind = kind || 'expense'; S.confirmDelete = false;
     renderEdit();
   }
   function renderEdit() {
+    if (S.editingKind !== 'expense') { renderEditOther(); return; }
     const e = S.editing, orig = S.editingOrig;
     // Active categories and cars, plus the entry's own even if retired: opening and saving never changes them.
     const catNames = activeCats().map((c) => c.name);
@@ -840,6 +876,27 @@
         h('button', { type: 'button', class: 'btn danger', onclick: deleteEdit }, S.confirmDelete ? t('sure') : t('del'))));
     openSheet(body);
   }
+  // Income or a deposit: amount, date, source (or type) and note. The kind itself can't be changed.
+  function renderEditOther() {
+    const e = S.editing, orig = S.editingOrig, kind = S.editingKind;
+    // Every name Категории lists for this kind, plus the entry's own if it's no longer there: saving never changes it.
+    const names = kindNames(kind).slice();
+    if (orig.cat && !names.includes(orig.cat)) names.push(orig.cat);
+    openSheet([
+      h('div', { class: 'grab' }),
+      h('h2', { text: t('editEntry') }),
+      h('div', { class: 'grid2' },
+        h('label', { class: 'field' }, t('amountEur'), h('input', { class: 'input', type: 'text', inputmode: 'decimal', value: Number(e.amount).toFixed(2).replace('.', dec()), oninput: (ev) => { e.amount = parseAmount(ev.target.value); } })),
+        h('label', { class: 'field' }, t('date'), h('input', { class: 'input', type: 'date', value: e.date, max: todayIso(), onchange: (ev) => { e.date = ev.target.value || e.date; }, onclick: (ev) => openPicker(ev.target) }))),
+      h('label', { class: 'field' }, t(pickerKey(kind)), h('select', { class: 'input', onchange: (ev) => { e.cat = ev.target.value; } },
+        names.map((n) => h('option', { value: n, selected: n === e.cat ? 'selected' : null }, n)))),
+      h('label', { class: 'field' }, t('note'), h('input', { class: 'input', type: 'text', value: e.note, maxlength: '120', oninput: (ev) => { e.note = ev.target.value; } })),
+      h('button', { type: 'button', class: 'btn', onclick: () => saveEdit() }, t('saveChanges')),
+      h('div', { class: 'grid2' },
+        h('button', { type: 'button', class: 'btn secondary', onclick: closeSheet }, t('cancel')),
+        h('button', { type: 'button', class: 'btn danger', onclick: deleteEdit }, S.confirmDelete ? t('sure') : t('del'))),
+    ]);
+  }
   // olderOk: the date was moved to an earlier year and the question answered.
   async function saveEdit(olderOk) {
     const e = S.editing;
@@ -847,12 +904,14 @@
     e.date = clampDate(e.date || S.editingOrig.date); // no dates after today (a typed date can pass the picker's limit)
     if (olderOk !== true && e.date !== S.editingOrig.date && yearOfIso(e.date) < thisYear()) {
       // The question takes the sheet's place for a moment; Cancel goes back to the form as it was.
-      const edit = S.editing, orig = S.editingOrig;
-      const back = () => { S.editing = edit; S.editingOrig = orig; renderEdit(); };
+      const edit = S.editing, orig = S.editingOrig, kind = S.editingKind;
+      const back = () => { S.editing = edit; S.editingOrig = orig; S.editingKind = kind; renderEdit(); };
       askOlderYear(e.date, () => { back(); saveEdit(true); }, back);
       return;
     }
-    queueChange('update', { date: e.date, amount: e.amount, cat: e.cat, car: e.car || '', oneOff: !!e.oneOff, note: e.note || '' });
+    queueChange('update', S.editingKind === 'expense'
+      ? { date: e.date, amount: e.amount, cat: e.cat, car: e.car || '', oneOff: !!e.oneOff, note: e.note || '' }
+      : { date: e.date, amount: e.amount, cat: e.cat, note: e.note || '' });
     closeSheet(); toast(t('changed'));
   }
   function deleteEdit() {
@@ -862,11 +921,12 @@
   }
   // An edit or delete on Последни: shown at once, and sent behind in the queue after anything already waiting.
   function queueChange(op, entry) {
-    const q = { id: uid(), op, kind: 'expense', orig: Object.assign({}, S.editingOrig) };
+    const kind = S.editingKind, list = listOf(kind);
+    const q = { id: uid(), op, kind, orig: Object.assign({}, S.editingOrig) };
     if (entry) q.entry = entry;
     delete q.orig.pending;
     S.queue.push(q); saveQueue();
-    S.entries = changeLocally(S.entries, q); store.set(K('cache.entries'), S.entries);
+    S[list] = changeLocally(S[list], q); store.set(K('cache.' + list), S[list]);
     staleReport(); render();
     flush();
   }

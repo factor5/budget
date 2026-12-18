@@ -362,15 +362,33 @@ class Phone {
     return out;
   }
 
-  async filterRecent({ month, category } = {}) {
+  /** Recent's switch: 'Expenses', 'Income' or 'Deposits'. */
+  recentSwitch() { return this.screen().getByRole('group', { name: 'Entries to show' }); }
+  async showRecent(side) {
+    await this.goTo('recent');
+    await this.recentSwitch().getByRole('button', { name: side, exact: true }).click();
+    await expect(this.recentSwitch().getByRole('button', { name: side, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  }
+  /** The side Recent shows: 'Expenses', 'Income' or 'Deposits'. */
+  async recentSide() { return (await this.recentSwitch().getByRole('button', { pressed: true }).textContent()).trim(); }
+
+  /** Recent's second picker: Category on Expenses, Source on Income, Type on Deposits. */
+  recentPicker() { return this.screen().getByRole('combobox', { name: /^(Category|Source|Type)$/ }); }
+  async filterRecent({ month, category, source, type } = {}) {
     if (month !== undefined) await this.screen().getByRole('combobox', { name: 'Month' }).selectOption({ label: month });
     if (category !== undefined) await this.screen().getByRole('combobox', { name: 'Category' }).selectOption({ label: category || 'All' });
+    if (source !== undefined) await this.screen().getByRole('combobox', { name: 'Source' }).selectOption({ label: source || 'All' });
+    if (type !== undefined) await this.screen().getByRole('combobox', { name: 'Type' }).selectOption({ label: type || 'All' });
   }
+  /** The amounts on Recent as written, in list order: ['+5,000.00 €', '9.00 €'] */
+  async recentAmounts() { return (await this.screen().getByRole('listitem').locator('.amt').allTextContents()).map((s) => s.trim()); }
+  async recentPickerChoices() { return (await this.recentPicker().locator('option').allTextContents()).map((s) => s.trim()); }
+  async recentPickerSelected() { return this.recentPicker().evaluate((s) => s.options[s.selectedIndex].text); }
 
   async recentMonthChoices() { return (await this.screen().getByRole('combobox', { name: 'Month' }).locator('option').allTextContents()).map((s) => s.trim()); }
   async recentCategoryChoices() { return (await this.screen().getByRole('combobox', { name: 'Category' }).locator('option').allTextContents()).map((s) => s.trim()); }
   async recentSelectedMonth() { return this.screen().getByRole('combobox', { name: 'Month' }).evaluate((s) => s.options[s.selectedIndex].text); }
-  searchBox() { return this.screen().getByRole('searchbox', { name: /Search notes and cars|Търси в бележки и коли/ }); }
+  searchBox() { return this.screen().getByRole('searchbox', { name: /^(Search notes and cars|Търси в бележки и коли|Search notes|Търси в бележките)$/ }); }
   /** Types into the search box on Recent one key at a time, like a person. */
   async search(text) { await this.goTo('recent'); await this.searchBox().pressSequentially(text); }
   async clearSearch() { await this.screen().getByRole('button', { name: /Clear search|Изчисти търсенето/ }).click(); }
@@ -400,21 +418,26 @@ class Phone {
   async editEntryForm() {
     const d = this.editSheet();
     const car = d.getByRole('combobox', { name: 'Car' });
+    const oneOff = d.getByRole('checkbox', { name: 'One-off' });
     return {
       amount: await d.getByRole('textbox', { name: 'Amount (€)' }).inputValue(),
       date: await d.getByLabel('Date').inputValue(),
-      category: await d.getByRole('combobox', { name: 'Category' }).evaluate((s) => s.value),
+      // The category, or the source of income, or the type of a deposit.
+      category: await d.getByRole('combobox', { name: /^(Category|Source|Type)$/ }).evaluate((s) => s.value),
       car: (await car.count()) ? await car.evaluate((s) => s.value) : null,
-      oneOff: await d.getByRole('checkbox', { name: 'One-off' }).isChecked(),
+      oneOff: (await oneOff.count()) ? await oneOff.isChecked() : null,
       note: await d.getByRole('textbox', { name: 'Note' }).inputValue(),
     };
   }
 
-  /** What the open edit sheet offers: { categories, cars }, without the empty choice (no car list: []). */
+  /** What the open edit sheet offers: { categories, cars } for an expense, { categories: [], cars: [], sources } for income,
+   *  { …, types } for a deposit; without the empty choice (none: []). */
   async editChoices() {
     const d = this.editSheet();
     const options = async (name) => { const sel = d.getByRole('combobox', { name }); return (await sel.count()) ? sel.evaluate((s) => [...s.options].filter((o) => o.value).map((o) => o.text.trim())) : []; };
-    return { categories: await options('Category'), cars: await options('Car') };
+    const out = { categories: await options('Category'), cars: await options('Car') };
+    for (const [k, name] of [['sources', 'Source'], ['types', 'Type']]) if (await d.getByRole('combobox', { name }).count()) out[k] = await options(name);
+    return out;
   }
 
   /** Changes an entry on Recent. Returns the message shown once the script has answered (with { waitUntilSent: false }:
@@ -425,6 +448,8 @@ class Phone {
     if (changes.amount != null) await d.getByRole('textbox', { name: 'Amount (€)' }).fill(String(changes.amount));
     if (changes.date) await d.getByLabel('Date').fill(changes.date);
     if (changes.category) await d.getByRole('combobox', { name: 'Category' }).selectOption(changes.category);
+    if (changes.source) await d.getByRole('combobox', { name: 'Source' }).selectOption(changes.source);
+    if (changes.type) await d.getByRole('combobox', { name: 'Type' }).selectOption(changes.type);
     if (changes.car !== undefined) await d.getByRole('combobox', { name: 'Car' }).selectOption(changes.car || '');
     if (changes.oneOff !== undefined) await d.getByRole('checkbox', { name: 'One-off' }).setChecked(changes.oneOff);
     if (changes.note !== undefined) await d.getByRole('textbox', { name: 'Note' }).fill(changes.note);

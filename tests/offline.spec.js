@@ -120,3 +120,24 @@ test('edits and deletes made offline wait in the same queue, in order, and go ou
   await phone.waitUntilSynced();
   expect(budget.expenses().map((e) => [e.category, e.amount])).toEqual([['храна', 41], ['ток', 3]]);
 });
+
+test('waiting income is listed on Recent’s Income side and cannot be edited yet; an income edit made offline goes out later', async ({ phone, budget }) => {
+  budget.addIncome({ date: '2026-03-01', amount: 5000, source: 'заплата' });
+  await phone.refreshCategories();
+  await phone.goOffline();
+  await phone.addIncome({ amount: 200, source: 'други', note: 'връщане' });
+  await phone.goTo('recent');
+  expect((await phone.recentEntries()).map(({ category, details, waiting }) => ({ category, details, waiting }))).toEqual([
+    { category: 'други', details: 'връщане · waiting for connection', waiting: true },
+    { category: 'заплата', details: 'No note', waiting: false },
+  ]);
+  expect(await phone.editEntry({ category: 'заплата' }, { amount: '5050' })).toBe('Entry updated.');
+  await expect(phone.statusBadge()).toHaveText('2 waiting');
+  await expect(phone.entryRow({ category: 'заплата', amount: 5050 })).toBeVisible();
+  expect(await phone.subtitle()).toBe('March so far: 5,250 €');
+  expect(budget.income().map((e) => e.amount)).toEqual([5000]);
+
+  await phone.goOnline();
+  await phone.waitUntilSynced();
+  expect(budget.income().map((e) => [e.source, e.amount])).toEqual([['заплата', 5050], ['други', 200]]);
+});

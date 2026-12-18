@@ -30,6 +30,19 @@ test('entries in the demo can be changed and deleted', async ({ newPhone }) => {
   await expect(phone.entryRow({ category: 'храна', amount: 43.21 })).toHaveCount(0);
 });
 
+test('income and deposits in the demo can be changed and deleted', async ({ newPhone }) => {
+  const phone = await newPhone({ demo: true });
+  await phone.addIncome({ amount: 12.34, source: 'други', note: 'за промяна' });
+  await phone.goTo('recent');
+  expect(await phone.recentSide()).toBe('Income');
+  expect(await phone.editEntry({ category: 'други', amount: 12.34 }, { amount: '43.21', source: 'подаръци' })).toBe('Entry updated.');
+  await expect(phone.entryRow({ category: 'подаръци', amount: 43.21 })).toBeVisible();
+  expect(await phone.deleteEntry({ category: 'подаръци', amount: 43.21 })).toBe('Entry deleted.');
+  await expect(phone.entryRow({ category: 'подаръци', amount: 43.21 })).toHaveCount(0);
+  await phone.addDeposit({ amount: 50, type: 'Кеш' });
+  expect(await phone.deleteEntry({ category: 'Кеш', amount: 50 })).toBe('Entry deleted.');
+});
+
 test('the demo has no sheet settings, and Exit demo goes back to the real app untouched', async ({ newPhone }) => {
   const phone = await newPhone({ demo: true });
   await phone.addExpense({ amount: 12, category: 'храна' });

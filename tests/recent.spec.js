@@ -35,10 +35,10 @@ test.describe('browsing', () => {
     ]);
   });
 
-  test('income and deposits are not listed', async ({ phone, budget }) => {
+  test('the Expenses side lists no income or deposits', async ({ phone, budget }) => {
     budget.addIncome({ date: '2026-03-18', amount: 5000, source: 'заплата' });
     await phone.refreshCategories();
-    await phone.goTo('recent');
+    await phone.showRecent('Expenses');
     expect((await phone.recentEntries()).map((e) => e.category)).not.toContain('заплата');
   });
 

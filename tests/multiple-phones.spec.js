@@ -97,6 +97,19 @@ test.describe('the sheet changed since this phone loaded it', () => {
   });
 });
 
+test('income deleted on another phone is not touched; the Income list refreshes', async ({ phone, budget }) => {
+  budget.addIncome({ date: '2026-03-01', amount: 5000, source: 'заплата' }).addIncome({ date: '2026-03-02', amount: 300, source: 'бонуси' });
+  await phone.refreshCategories();
+  await phone.showRecent('Income');
+  budget.deleteIncome({ source: 'заплата' }); // on another phone
+  expect(await phone.editEntry({ category: 'заплата' }, { amount: '5100' })).toBe('This entry was changed on another device. The list has been refreshed; try again.');
+  expect(budget.income().map((e) => e.source)).toEqual(['бонуси']);
+  await expect(phone.entryRow({ category: 'заплата' })).toHaveCount(0);
+  // The row below moved up: editing it still lands on the right row.
+  expect(await phone.editEntry({ category: 'бонуси' }, { note: 'март' })).toBe('Entry updated.');
+  expect(budget.income()).toEqual([{ date: '2026-03-02', amount: 300, source: 'бонуси', note: 'март' }]);
+});
+
 test('of two identical entries, the one the person tapped is changed', async ({ phone, budget }) => {
   budget
     .addExpense({ date: '2026-03-18', amount: 5, category: 'храна' })
