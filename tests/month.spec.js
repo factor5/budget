@@ -269,3 +269,49 @@ test('an expense dated in another year counts in that year, not in this year’s
   await monthOnceRead(phone, { spending: 200 });
   await expect(phone.reportNotes()).toHaveCount(0);
 });
+
+// Income by source (docs/specs/income-report.md): under Spending by group, one row per source with its average.
+test.describe('income by source', () => {
+  test.use({ budgetOptions: {
+    income: [
+      { date: '2026-01-05', amount: 4000, source: 'заплата' },
+      { date: '2026-01-06', amount: 3000, source: 'Деси заплата' },
+      { date: '2026-02-05', amount: 5000, source: 'заплата' },
+      { date: '2026-02-06', amount: 3000, source: 'Деси заплата' },
+      { date: '2026-02-20', amount: 600, source: 'бонуси' },
+      { date: '2025-12-20', amount: 200, source: 'подаръци' }, // last year: not this year's average
+      { date: '2026-03-05', amount: 5407, source: 'заплата' },
+      { date: '2026-03-10', amount: 120, source: '' },
+      { date: '2026-03-11', amount: 80, source: 'наем гараж' }, // not in Категории's list
+    ],
+  } });
+
+  test('lists each source largest first, with its average; a missing salary stays at 0, a source with nothing all year is hidden', async ({ phone }) => {
+    await phone.goTo('month');
+    expect(await phone.incomeBySource()).toEqual([
+      { source: 'заплата', amount: 5407, average: 4500 },
+      { source: 'No source', amount: 120, average: 0 },
+      { source: 'наем гараж', amount: 80, average: 0 },
+      { source: 'Деси заплата', amount: 0, average: 3000 },
+      { source: 'бонуси', amount: 0, average: 300 },
+    ]);
+    await phone.pickMonth('February');
+    expect((await phone.incomeBySource()).map((r) => r.source)).toEqual(['заплата', 'Деси заплата', 'бонуси']);
+  });
+
+  test('income still waiting on the phone counts under its source', async ({ phone }) => {
+    await phone.goTo('month');
+    await phone.goOffline();
+    await phone.addIncome({ amount: 250, source: 'бонуси' });
+    await phone.goTo('month');
+    expect((await phone.incomeBySource()).find((r) => r.source === 'бонуси')).toEqual({ source: 'бонуси', amount: 250, average: 300 });
+  });
+});
+
+test('without any income this year the card is left out', async ({ phone, budget }) => {
+  budget.addExpense({ date: '2026-03-02', amount: 50, category: 'храна' });
+  await phone.refreshCategories();
+  await phone.goTo('month');
+  await expect.poll(async () => (await phone.monthSummary()).spending).toBe(50);
+  expect(await phone.incomeBySource()).toBe(null);
+});
