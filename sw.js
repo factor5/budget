@@ -1,6 +1,6 @@
 // Keeps the app's own files on the phone so it opens without internet.
 // Calls to the sheet's script always go to the network.
-const VERSION = 'razhodi-v20';
+const VERSION = 'razhodi-v21';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'backend.js', 'report-calc.js', 'i18n.js', 'theme.js', 'version.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
