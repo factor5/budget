@@ -118,6 +118,9 @@ On a computer, in "budget all years" → **Extensions → Apps Script**, with th
 
 ### A phone
 
+**Настройки → Връзка** comes with the app's next version, the one that talks to the script. Until then the app has no
+place for the link and the key: add the phone, keep its link and key, and paste them in once the app has Връзка.
+
 - **Разходи → Нов телефон.** Type a name you'll recognise, for example "iPhone на Светлин". A window shows the
   script's link and the phone's **key**, once: tap a box to select it, copy it to the phone (by mail to yourself,
   or a note) and paste it in the app's **Настройки → Връзка**. Close the window and the key isn't shown again; if
