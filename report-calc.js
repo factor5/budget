@@ -6,6 +6,7 @@ const ReportCalc = (function () {
   const UNKNOWN = ''; // the group of expenses whose category is empty or not in Категории
   const yearOfIso = (iso) => Number(String(iso).slice(0, 4));
   const monthOfIso = (iso) => Number(String(iso).slice(5, 7));
+  const sourceOf = (e) => (e.cat ? String(e.cat) : ''); // an income's source as saved, '' for none
 
   // Twelve month statements of a year's entries. data: { entries, income, invest }, each a list of { date (ISO), amount,
   // and for expenses cat and oneOff, for income cat: its source }. cats: Категории as { name, group }. finished: how
@@ -28,7 +29,7 @@ const ReportCalc = (function () {
     const sources = new Set();
     data.income.forEach((e) => {
       const m = at(e); if (!m) return;
-      const s = e.cat ? String(e.cat) : '';
+      const s = sourceOf(e);
       m.income += e.amount; m.src[s] = (m.src[s] || 0) + e.amount; sources.add(s);
     });
     data.invest.forEach((e) => { const m = at(e); if (m) m.invested += e.amount; });
@@ -51,7 +52,7 @@ const ReportCalc = (function () {
     const out = new Map();
     income.forEach((e) => {
       if (yearOfIso(e.date) !== year || monthOfIso(e.date) > upTo) return;
-      const s = e.cat ? String(e.cat) : '';
+      const s = sourceOf(e);
       out.set(s, (out.get(s) || 0) + e.amount);
     });
     return out;

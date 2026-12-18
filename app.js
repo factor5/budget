@@ -989,16 +989,16 @@
       foot ? h('div', { class: 'small muted' }, foot) : null));
     const groups = d.groups.slice().sort((a, b) => b.amount - a.amount);
     const name = (g) => (g.name === UNKNOWN ? t('unknownGroup') : I.group(g.name));
-    wrap.append(barCard(t('byGroup'), groups, name, true));
+    wrap.append(barCard(t('byGroup'), groups, name, { overColour: true }));
     // Приходи по източници (docs/specs/income-report.md): largest first; at 0 the higher average first. No "over" colour.
     if (d.sources.length) {
       const sources = d.sources.slice().sort((a, b) => b.amount - a.amount || (b.avg || 0) - (a.avg || 0));
-      wrap.append(barCard(t('byIncomeSource'), sources, (x) => x.name || t('noSource'), false));
+      wrap.append(barCard(t('byIncomeSource'), sources, (x) => x.name || t('noSource'), { overColour: false }));
     }
   }
 
   // A card of bars with their average marks: Разходи по групи, Приходи по източници.
-  function barCard(title, rows, name, over) {
+  function barCard(title, rows, name, { overColour }) {
     const max = Math.max(1, ...rows.map((g) => Math.max(g.amount, g.avg || 0)));
     return h('section', { class: 'card', 'aria-label': title },
       h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline' }, h('h2', { text: title }),
@@ -1007,7 +1007,7 @@
         h('div', { class: 'bar-top' }, h('span', { style: 'font-weight:500' }, name(g)),
           h('span', null, h('b', { style: 'font-weight:600' }, money0(g.amount)), g.avg != null ? h('span', { class: 'muted' }, ' / ' + money0(g.avg)) : null)),
         h('div', { class: 'bar', role: 'img', 'aria-label': name(g) + ': ' + money0(g.amount) + (g.avg != null ? ', ' + t('avg') + ' ' + money0(g.avg) : '') },
-          h('div', { class: 'fill' + (over && g.avg != null && g.amount > g.avg ? ' over' : ''), style: 'width:' + Math.max(g.amount > 0 ? 1.5 : 0, g.amount / max * 100).toFixed(1) + '%' }),
+          h('div', { class: 'fill' + (overColour && g.avg != null && g.amount > g.avg ? ' over' : ''), style: 'width:' + Math.max(g.amount > 0 ? 1.5 : 0, g.amount / max * 100).toFixed(1) + '%' }),
           g.avg != null ? h('div', { class: 'mark', style: 'left:' + Math.min(99.5, g.avg / max * 100).toFixed(1) + '%' }) : null))));
   }
 
@@ -1068,14 +1068,14 @@
       income ? sw('k-reg', t('incomeLegend')) : [sw('k-reg', t('regular')), sw('k-one', t('oneOffs'))],
       prev ? sw('k-mark', String(ry.y - 1)) : null, avg != null ? sw('k-avg', t('avgFinished')) : null);
     wrap.append(h('section', { class: 'card year', 'aria-label': t(income ? 'yearIncomeSummary' : 'yearSummary') }, kind, head,
-      h('div', { class: 'y-total' }, money0(total)), compare, plot, legend, income ? bySource(ry, data, prev && ry.finished, change) : null));
+      h('div', { class: 'y-total' }, money0(total)), compare, plot, legend, income ? bySource(ry, data, !!(prev && ry.finished), change) : null));
   }
 
   // По източници: each source's total this year, and with last year its same finished months and the change.
-  function bySource(ry, data, compare, change) {
+  function bySource(ry, data, withLastYear, change) {
     const now = sourceTotals(data.income, ry.y, ry.lastMonth);
-    const same = compare ? sourceTotals(data.income, ry.y, ry.finished) : new Map();
-    const before = compare ? sourceTotals(data.income, ry.y - 1, ry.finished) : new Map();
+    const same = withLastYear ? sourceTotals(data.income, ry.y, ry.finished) : new Map(); // this year's finished months
+    const before = withLastYear ? sourceTotals(data.income, ry.y - 1, ry.finished) : new Map();
     const names = [...new Set([...now.keys(), ...before.keys()])].filter((s) => now.get(s) || before.get(s));
     if (!names.length) return null;
     names.sort((a, b) => (now.get(b) || 0) - (now.get(a) || 0) || (before.get(b) || 0) - (before.get(a) || 0));

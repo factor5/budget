@@ -472,12 +472,7 @@ class Phone {
     const lines = (await card.innerText()).split('\n').map((s) => s.trim()).filter(Boolean);
     const after = (label) => { const i = lines.indexOf(label); return i < 0 ? undefined : parseMoney(lines[i + 1]); };
     const footnote = lines.find((l) => /% of income|invested/.test(l)) || '';
-    const groups = [];
-    for (const bar of await this.screen().getByRole('region', { name: 'Spending by group' }).getByRole('img').all()) {
-      const label = await bar.getAttribute('aria-label'); // "Food: 380 €, average 400 €", or "Food: 380 €" before any month is finished
-      const m = /^(.*?): (.*?€)(?:, average (.*€))?$/.exec(label);
-      groups.push({ group: m[1], amount: parseMoney(m[2]), average: m[3] ? parseMoney(m[3]) : null });
-    }
+    const groups = (await this.barCard('Spending by group')).map((b) => ({ group: b.name, amount: b.amount, average: b.average }));
     return {
       income: after('Income'), spending: Math.abs(after('Spending')), regular: after('regular'), oneOff: after('one-off'), left: after('Left'),
       footnote, groups,
@@ -486,13 +481,17 @@ class Phone {
 
   /** Month's Income by source card: one row per source as its bar's label says, or null when the card isn't shown. */
   async incomeBySource() {
-    const card = this.screen().getByRole('region', { name: 'Income by source' });
-    if (!(await card.count())) return null;
+    if (!(await this.screen().getByRole('region', { name: 'Income by source' }).count())) return null;
+    return (await this.barCard('Income by source')).map((b) => ({ source: b.name, amount: b.amount, average: b.average }));
+  }
+
+  // A card of bars on Month (Spending by group, Income by source), from the bars' labels.
+  async barCard(name) {
     const out = [];
-    for (const bar of await card.getByRole('img').all()) {
-      const label = await bar.getAttribute('aria-label'); // "заплата: 5,407 €, average 4,500 €"
+    for (const bar of await this.screen().getByRole('region', { name }).getByRole('img').all()) {
+      const label = await bar.getAttribute('aria-label'); // "Food: 380 €, average 400 €", or "Food: 380 €" before any month is finished
       const m = /^(.*?): (.*?€)(?:, average (.*€))?$/.exec(label);
-      out.push({ source: m[1], amount: parseMoney(m[2]), average: m[3] ? parseMoney(m[3]) : null });
+      out.push({ name: m[1], amount: parseMoney(m[2]), average: m[3] ? parseMoney(m[3]) : null });
     }
     return out;
   }
@@ -524,7 +523,8 @@ class Phone {
 
   /**
    * Year's Income side as text and numbers. bars: one per month so far. compareColour: 'green' or 'red' for the
-   * percentage against last year. sources: the By source list, each with its total and last year's same months.
+   * percentage against last year. sources: the By source list, each with its total and last year's same months (and
+   * the colour of its percentage).
    */
   async yearIncome() {
     const y = await this.yearCard('Income this year');
@@ -536,7 +536,8 @@ class Phone {
     for (const item of await y.card.getByRole('list', { name: 'By source' }).getByRole('listitem').all()) {
       const [source, total, prev] = (await item.innerText()).split('\n').map((s) => s.trim()).filter(Boolean);
       const m = prev ? /^(\d{4}): (.*?€)(?: · ([+−]?\d+%))?$/.exec(prev) : null;
-      sources.push(Object.assign({ source, total: parseMoney(total) }, m ? { lastYear: parseMoney(m[2]), change: m[3] || '' } : {}));
+      const colour = m && m[3] ? { colour: await this.changeColour(item) } : {};
+      sources.push(Object.assign({ source, total: parseMoney(total) }, m ? { lastYear: parseMoney(m[2]), change: m[3] || '' } : {}, colour));
     }
     return Object.assign(y.summary, { bars, sources, compareColour: await this.changeColour(y.card.locator('.y-compare').first()) });
   }
