@@ -40,7 +40,7 @@ function menuNewPhone() {
   if (asked.getSelectedButton() !== ui.Button.OK || !name) return;
   const key = WebApp.newKey(() => Utilities.getUuid());
   const props = PropertiesService.getScriptProperties();
-  WebApp.addPhone(props, name, key, WebApp.sha256(key), '');
+  WebApp.addPhone(props, name, WebApp.sha256(key));
   const url = ScriptApp.getService().getUrl() || '';
   ui.showModalDialog(HtmlService.createHtmlOutput(WebApp.newPhoneHtml(name, /\/exec$/.test(url) ? url : '', key)).setWidth(460).setHeight(300), 'Нов телефон');
 }
@@ -60,11 +60,22 @@ function menuRemovePhone() {
 }
 
 const WebApp = (function () {
-  const PHONE = 'phone:'; // Script Properties: 'phone:' + the key's SHA-256 hash → { name, lastUsed }
+  // Script Properties: 'phone:' + the key's SHA-256 hash → { name }, and 'used:' + the same hash → the day it was last
+  // used. Kept apart so that noting the day (no lock) can never bring back a phone removed at the same moment.
+  const PHONE = 'phone:', USED = 'used:';
 
   // The tabs and columns the app reads and writes (backend.js, tests/support/budget.js): Записи A:F (Дата, Сума,
   // Категория, Кола, Еднократен, Бележка); Приходи and Инвестиции A:D (Дата, Сума, Източник/Тип, Бележка).
-  const TABS = { expense: { name: 'Записи', cols: 6 }, income: { name: 'Приходи', cols: 4 }, invest: { name: 'Инвестиции', cols: 4 } };
+  // toRow: an entry from the phone as the tab's row; fromRow: a tab's row as an entry, to compare (see sameEntry).
+  const TABS = {
+    expense: {
+      name: 'Записи', cols: 6,
+      toRow: (e) => [serialOf(e.date), e.amount, e.cat, e.car || '', !!e.oneOff, e.note || ''],
+      fromRow: (r) => ({ car: String(r[3] || ''), oneOff: r[4] === true || r[4] === 'TRUE', note: String(r[5] || '') }),
+    },
+    income: { name: 'Приходи', cols: 4, toRow: (e) => [serialOf(e.date), e.amount, e.cat, e.note || ''], fromRow: (r) => ({ note: String(r[3] || '') }) },
+  };
+  TABS.invest = Object.assign({}, TABS.income, { name: 'Инвестиции' });
   const LISTS = 'Категории', BALANCE = 'Баланс';
   // Категории: A2:D101 categories (A name, B group, C вид, D "не" = retired), F2:G21 cars and their mark,
   // I2:I15 income sources, K2:K12 investment types. Баланс: B1 the year (none in a yearly file), A4:O21 the statement.
@@ -99,11 +110,9 @@ const WebApp = (function () {
   // Also notes the day the phone was last used (once a day, not on every call).
   function knownKey(env, key) {
     if (typeof key !== 'string' || !key) return false;
-    const name = PHONE + env.hash(key);
-    const raw = env.props.getProperty(name);
-    if (!raw) return false;
-    const phone = JSON.parse(raw);
-    if (phone.lastUsed !== env.today) env.props.setProperty(name, JSON.stringify(Object.assign(phone, { lastUsed: env.today })));
+    const hash = env.hash(key);
+    if (!env.props.getProperty(PHONE + hash)) return false;
+    if (env.props.getProperty(USED + hash) !== env.today) env.props.setProperty(USED + hash, env.today);
     return true;
   }
 
@@ -171,7 +180,9 @@ const WebApp = (function () {
       const earlier = env.cache.get(memo);
       if (earlier) return JSON.parse(earlier);
       const answer = WRITES[req.op](env, req);
-      if (answer.ok) env.cache.put(memo, JSON.stringify(answer), REMEMBER);
+      // Only what was done is remembered: a refused change is checked afresh. The script cache is Google's best
+      // effort; if it can't keep the id, the phone still gets the answer of a write that did happen.
+      if (answer.ok) { try { env.cache.put(memo, JSON.stringify(answer), REMEMBER); } catch (e) { /* not remembered */ } }
       return answer;
     } finally {
       env.lock.releaseLock();
@@ -184,18 +195,12 @@ const WebApp = (function () {
       typeof e.cat === 'string' && e.cat !== '' && isText(e.car) && isText(e.note) && (e.oneOff === undefined || typeof e.oneOff === 'boolean');
   }
 
-  function rowOf(kind, e) {
-    return kind === 'expense'
-      ? [serialOf(e.date), e.amount, e.cat, e.car || '', !!e.oneOff, e.note || '']
-      : [serialOf(e.date), e.amount, e.cat, e.note || ''];
-  }
-
   // Adds the entry at the first empty row of column A, pushing down only this tab's columns, as the app did:
   // the formats (checkbox, dropdowns) of the entry above, or of the row below for the first entry, and the date
   // always shown as a date. Under the lock, two phones saving at once each get their own row.
   function append(env, req) {
     const sh = sheet(env, TABS[req.kind].name);
-    const values = rowOf(req.kind, req.entry), cols = values.length;
+    const values = TABS[req.kind].toRow(req.entry), cols = values.length;
     const r = nextRow(sh);
     sh.getRange(r, 1, 1, cols).insertCells(SpreadsheetApp.Dimension.ROWS);
     sh.getRange(r > 2 ? r - 1 : r + 1, 1, 1, cols).copyTo(sh.getRange(r, 1, 1, cols), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
@@ -208,7 +213,7 @@ const WebApp = (function () {
     const sh = sheet(env, TABS[req.kind].name);
     const r = locate(env, sh, req.kind, req.orig);
     if (!r) return fail('row-changed');
-    const values = rowOf(req.kind, req.entry);
+    const values = TABS[req.kind].toRow(req.entry);
     sh.getRange(r, 1, 1, values.length).setValues([values]);
     return { ok: true, row: r };
   }
@@ -239,10 +244,7 @@ const WebApp = (function () {
     const entries = [];
     dataRows(env, kind).forEach((r, i) => {
       if (blank(r[0]) || blank(r[1])) return;
-      const e = { row: i + 2, date: typeof r[0] === 'number' ? isoOfSerial(r[0]) : String(r[0]), amount: Number(r[1]) || 0, cat: String(r[2] || '') };
-      if (t.cols === 6) Object.assign(e, { car: String(r[3] || ''), oneOff: r[4] === true || r[4] === 'TRUE', note: String(r[5] || '') });
-      else e.note = String(r[3] || '');
-      entries.push(e);
+      entries.push(Object.assign({ row: i + 2, date: typeof r[0] === 'number' ? isoOfSerial(r[0]) : String(r[0]), amount: Number(r[1]) || 0, cat: String(r[2] || '') }, t.fromRow(r)));
     });
     const same = (x) => sameEntry(x, orig);
     const atRow = entries.find((x) => x.row === orig.row);
@@ -258,20 +260,17 @@ const WebApp = (function () {
 
   /* ---------- phones and their keys ---------- */
 
-  function addPhone(props, name, key, hash, today) {
-    props.setProperty(PHONE + hash, JSON.stringify({ name, lastUsed: today || '' }));
-    return key;
-  }
+  function addPhone(props, name, hash) { props.setProperty(PHONE + hash, JSON.stringify({ name })); }
 
   /** The phones, by name: { id (the key's hash), name, lastUsed ('yyyy-MM-dd' or '') }. */
   function listPhones(props) {
     const all = props.getProperties();
     return Object.keys(all).filter((k) => k.indexOf(PHONE) === 0)
-      .map((k) => { const p = JSON.parse(all[k]); return { id: k.slice(PHONE.length), name: p.name, lastUsed: p.lastUsed || '' }; })
+      .map((k) => { const id = k.slice(PHONE.length); return { id, name: JSON.parse(all[k]).name, lastUsed: all[USED + id] || '' }; })
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  function removePhone(props, id) { props.deleteProperty(PHONE + id); }
+  function removePhone(props, id) { props.deleteProperty(PHONE + id); props.deleteProperty(USED + id); }
 
   /** 64 random hex characters from two UUIDs (uuid: Utilities.getUuid in the script). */
   function newKey(uuid) { return (uuid() + uuid()).replace(/-/g, '').toLowerCase(); }
