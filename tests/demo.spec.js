@@ -62,3 +62,18 @@ test('the demo holds three years: search finds the oldest, and the retired categ
   await phone.fillEntry({ choice: 'гориво' });
   expect((await phone.carChoices()).map((c) => c.car)).toEqual(['ML', 'Тойота']);
 });
+
+// docs/specs/income-report.md, "Offline and other phones": the demo's income has several sources over two years.
+test('the demo shows income by source on Month and Year, with a missing salary', async ({ newPhone }) => {
+  const phone = await newPhone({ demo: true });
+  await phone.goTo('month');
+  await expect.poll(async () => ((await phone.incomeBySource()) || []).length).toBeGreaterThan(1);
+  await phone.pickMonth('February');
+  expect((await phone.incomeBySource()).find((r) => r.source === 'Деси заплата')).toMatchObject({ amount: 0 });
+  await phone.showReport('Year');
+  await phone.showYearChart('Income');
+  const y = await phone.yearIncome();
+  expect(y.bars.every((b) => b.lastYear > 0)).toBe(true);
+  expect(y.sources.length).toBeGreaterThan(1);
+  expect(y.sources.filter((s) => s.lastYear > 0).length).toBeGreaterThan(1);
+});
