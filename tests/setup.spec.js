@@ -20,7 +20,7 @@ test.describe('a script in a yearly file', () => {
     await expect(phone.statusBadge()).toHaveText('1 waiting');
     expect(yearly.expenses()).toEqual([]);
 
-    await phone.oldLayoutMessage().getByRole('button', { name: 'Connection' }).click();
+    await phone.openConnectionFromOldLayoutMessage();
     expect(await phone.title()).toBe('Settings');
     await phone.disconnect('disconnect');
     const script = google.script(budget);
