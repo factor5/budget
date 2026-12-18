@@ -3,7 +3,6 @@
 const { test, expect } = require('./support/fixtures');
 
 const TODAY = '2026-03-18';
-const HOUR = 3600 * 1000;
 
 test.describe('undoing a saved entry', () => {
   test('Undo removes the expense from Записи and puts it back into the form', async ({ phone, budget }) => {
@@ -104,7 +103,7 @@ test.describe('entries waiting on the phone', () => {
     await phone.goOnline();
     await phone.waitUntilSynced();
     expect(budget.expenses()).toEqual([]);
-    expect(google.apiCalls(':batchUpdate')).toEqual([]);
+    expect(google.apiCalls('script append')).toEqual([]);
   });
 
   test('Undo tapped while the entry is being sent waits, then removes the row', async ({ phone, google, budget }) => {
@@ -115,7 +114,7 @@ test.describe('entries waiting on the phone', () => {
     google.beforeNextWrite(() => { reached(); return new Promise((r) => { release = r; }); });
 
     await phone.goOnline();
-    await writing; // the send is on its way to Google
+    await writing; // the send is on its way to the script
     await phone.undoButton().click();
     await expect(phone.undoButton()).toHaveText('Undoing…');
     await expect(phone.undoButton()).toBeDisabled();
@@ -127,7 +126,7 @@ test.describe('entries waiting on the phone', () => {
   });
 });
 
-test.describe('when Undo cannot reach Google', () => {
+test.describe('when Undo cannot reach the sheet', () => {
   test('an expense stays and the message points to Recent', async ({ phone, budget }) => {
     await phone.addExpense({ amount: 12, category: 'храна' });
     await phone.goOffline();
@@ -145,7 +144,7 @@ test.describe('when Undo cannot reach Google', () => {
 
   test('a deposit stays and the message points to the sheet', async ({ phone, google, budget }) => {
     await phone.addDeposit({ amount: 200, type: 'Злато' });
-    google.failNextRequest(503, 'The service is currently unavailable.');
+    google.failNextRequest('The service is currently unavailable.');
     expect(await phone.undo()).toBe("Couldn't undo. Fix it in the sheet (Инвестиции).");
     expect(budget.deposits()).toHaveLength(1);
   });
@@ -157,21 +156,13 @@ test.describe('when Undo cannot reach Google', () => {
   });
 });
 
-test.describe('signing in', () => {
-  test('after the hour, Undo signs in again first and then removes the row', async ({ phone, google, budget }) => {
+test.describe('a key removed in the sheet', () => {
+  test('Undo of a sent entry says it couldn’t, and the entry stays', async ({ phone, google, budget }) => {
     await phone.addExpense({ amount: 12, category: 'храна' });
-    await phone.laterBy(HOUR + 1);
-    expect(await phone.undo()).toBe('Undone: 12.00 € · храна');
-    expect(google.signIns.map((s) => s.prompt)).toEqual(['consent', '']);
-    expect(budget.expenses()).toEqual([]);
-  });
-
-  test('if that sign-in is cancelled, the entry stays', async ({ phone, google, budget }) => {
-    await phone.addExpense({ amount: 12, category: 'храна' });
-    await phone.laterBy(HOUR + 1);
-    google.onNextSignIn('cancel');
+    google.script(budget).removePhone('phone 1');
     expect(await phone.undo()).toBe("Couldn't undo. Delete it on Recent.");
     expect(budget.expenses()).toHaveLength(1);
+    await expect(phone.statusBadge()).toHaveText('No access');
   });
 });
 
@@ -212,7 +203,7 @@ test.describe('the message', () => {
 
   test('an automatic refresh failing does not hide Undo', async ({ phone, google }) => {
     await phone.addExpense({ amount: 12, category: 'храна' });
-    google.failNextRequest(500, 'Internal error from Google');
+    google.failNextRequest('Internal error from Google');
     await phone.comeBackToApp();
     await phone.page.waitForTimeout(500);
     await expect(phone.undoButton()).toBeVisible();

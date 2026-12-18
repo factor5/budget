@@ -1,4 +1,4 @@
-// Without internet: entries wait on the phone and are sent later, in order, without being lost.
+// Without internet: entries wait on the phone and are sent later, in order, without being lost or sent twice.
 const { test, expect } = require('./support/fixtures');
 
 test('an entry saved offline waits on the phone and is sent when back online', async ({ phone, budget }) => {
@@ -48,9 +48,9 @@ test('waiting entries count in the month total in the header', async ({ phone })
   expect(await phone.subtitle()).toBe('March so far: 30 €');
 });
 
-test('if Google fails, the entry waits; tapping the badge sends it', async ({ phone, google, budget }) => {
-  google.failNextRequest(503, 'The service is currently unavailable.');
-  expect(await phone.addExpense({ amount: 12, category: 'храна' })).toBe('kept');
+test('if the script fails, the entry waits; tapping the badge sends it', async ({ phone, google, budget }) => {
+  google.failNextRequest('The service is currently unavailable.');
+  expect(await phone.addExpense({ amount: 12, category: 'храна' })).toBe('saved'); // confirmed at once, sent behind
   await expect(phone.statusBadge()).toHaveText('1 waiting');
   expect(budget.expenses()).toEqual([]);
 
@@ -62,7 +62,7 @@ test('if Google fails, the entry waits; tapping the badge sends it', async ({ ph
 });
 
 test('the Send button on Recent sends waiting entries', async ({ phone, google, budget }) => {
-  google.failNextRequest(503);
+  google.failNextRequest();
   await phone.addExpense({ amount: 12, category: 'храна' });
   await phone.goTo('recent');
   await phone.screen().getByRole('button', { name: 'Send' }).click();
@@ -72,7 +72,7 @@ test('the Send button on Recent sends waiting entries', async ({ phone, google, 
 });
 
 test('waiting entries survive closing the app, and go out the next time it opens', async ({ phone, google, budget }) => {
-  google.failNextRequest(503);
+  google.failNextRequest();
   await phone.addExpense({ amount: 12, category: 'храна' });
   await phone.reload();
   await phone.waitUntilSynced();
@@ -88,4 +88,35 @@ test('an entry is never sent twice', async ({ phone, budget }) => {
   await phone.reload();
   await phone.waitUntilSynced();
   expect(budget.expenses()).toHaveLength(1);
+});
+
+test('an entry whose answer was lost on the way back is not written twice', async ({ phone, google, budget }) => {
+  google.loseNextAnswer(); // it reaches the sheet, but the phone hears nothing
+  await phone.addExpense({ amount: 12, category: 'храна' });
+  await expect(phone.statusBadge()).toHaveText('1 waiting');
+  expect(budget.expenses()).toHaveLength(1);
+  await phone.tapStatus();
+  await phone.waitUntilSynced();
+  expect(budget.expenses()).toHaveLength(1);
+  expect(google.apiCalls('script append')).toHaveLength(2); // sent again with the same id; the script remembered it
+});
+
+test('edits and deletes made offline wait in the same queue, in order, and go out once online', async ({ phone, budget }) => {
+  budget.addExpense({ date: '2026-03-10', amount: 40, category: 'храна' }).addExpense({ date: '2026-03-12', amount: 7, category: 'вода' });
+  await phone.refreshCategories();
+  await phone.goOffline();
+  await phone.addExpense({ amount: 3, category: 'ток' });
+  expect(await phone.editEntry({ category: 'храна' }, { amount: '41' })).toBe('Entry updated.');
+  expect(await phone.deleteEntry({ category: 'вода' })).toBe('Entry deleted.');
+  await expect(phone.statusBadge()).toHaveText('3 waiting');
+  await phone.goTo('recent');
+  expect((await phone.recentEntries()).map(({ category, amount, waiting }) => ({ category, amount, waiting }))).toEqual([
+    { category: 'ток', amount: 3, waiting: true },
+    { category: 'храна', amount: 41, waiting: false },
+  ]);
+  expect(budget.expenses().map((e) => e.amount)).toEqual([40, 7]);
+
+  await phone.goOnline();
+  await phone.waitUntilSynced();
+  expect(budget.expenses().map((e) => [e.category, e.amount])).toEqual([['храна', 41], ['ток', 3]]);
 });

@@ -1,4 +1,4 @@
-// Settings: following the sheet's lists, language, theme, switching sheets, a new year, signing out, installing.
+// Settings: following the sheet's lists, language, theme, switching sheets, a new year, disconnecting, installing.
 const { test, expect } = require('./support/fixtures');
 const fs = require('fs');
 const path = require('path');
@@ -157,13 +157,14 @@ test.describe('theme', () => {
 });
 
 test.describe('sheets', () => {
-  test('Change sheet switches to another file; new entries go there', async ({ phone, google, budget }) => {
+  test('connecting to another sheet’s script: new entries go there', async ({ phone, google, budget }) => {
     const other = createBudget(google, 'budget 2026 – вила', { expenses: [{ date: '2026-03-05', amount: 70, category: 'ток' }] });
+    const script = google.script(other);
+    await phone.disconnect();
+    await phone.connect(script.url, script.addPhone('phone 1'));
     await phone.goTo('settings');
-    await phone.screen().getByRole('button', { name: 'Change sheet' }).click();
-    await phone.pickInGooglePicker(other.title);
-    await phone.expectToast('Connected: budget 2026 – вила');
     expect(await phone.subtitle()).toBe(other.title);
+    await expect(phone.connectionCard()).toContainText('Connected to “budget 2026 – вила”.');
     await phone.addExpense({ amount: 5, category: 'вода' });
     expect(other.expenses().map((e) => e.category)).toEqual(['ток', 'вода']);
     expect(budget.expenses()).toEqual([]);
@@ -171,35 +172,21 @@ test.describe('sheets', () => {
 
   test('there are no year buttons: one file holds every year', async ({ phone }) => {
     await phone.goTo('settings');
-    await expect(phone.screen().getByRole('button', { name: 'Change sheet' })).toBeVisible();
+    await expect(phone.connectionCard()).toBeVisible();
     await expect(phone.screen().getByRole('button', { name: /New year/ })).toHaveCount(0);
     await expect(phone.screen().getByRole('button', { name: /last year/ })).toHaveCount(0);
     await expect(phone.screen()).not.toContainText('Last year');
   });
 });
 
-test('Sign out forgets the sheet and ends Google access', async ({ phone, google, budget }) => {
-  await phone.goTo('settings');
-  await phone.screen().getByRole('button', { name: 'Sign out of Google' }).click();
-  await phone.expectToast('Signed out.');
-  await phone.goTo('new');
-  await expect(phone.screen()).toContainText('Connect your sheet');
-  expect(google.hasValidAccess()).toBe(false);
-
-  await phone.connect(budget.title);
-  expect(google.signIns.map((s) => s.prompt)).toEqual(['consent', 'consent']);
-});
-
-test('Sign out leaves no entries on the phone, last year’s included', async ({ phone, budget }) => {
+test('Disconnecting leaves no entries on the phone, last year’s included', async ({ phone, budget }) => {
   budget.addExpense({ date: '2025-03-10', amount: 120, category: 'храна' });
   await phone.refreshCategories();
   await phone.goTo('month');
   await phone.showReport('Year');
   await expect.poll(async () => (await phone.yearSummary()).bars[2].lastYear).toBe(120);
   expect((await phone.keptOnPhone()).filter((k) => k.startsWith('cache.'))).not.toEqual([]);
-  await phone.goTo('settings');
-  await phone.screen().getByRole('button', { name: 'Sign out of Google' }).click();
-  await phone.expectToast('Signed out.');
+  await phone.disconnect();
   expect((await phone.keptOnPhone()).filter((k) => k.startsWith('cache.'))).toEqual([]);
 });
 

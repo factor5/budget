@@ -1,25 +1,20 @@
-// A fake Google for one test: Drive files, sign-in and the Sheets API, all in memory.
-// Every phone (browser context) in the test talks to the same fake, like real phones
-// talking to the same Google account.
+// A fake Google for one test: spreadsheets in Drive, each with the sheet's Apps Script web app deployed on it.
+// Every phone (browser context) in the test talks to the same fake, like real phones talking to the same scripts.
 
-const { Spreadsheet, ApiError } = require('./spreadsheet');
-const { GSI_CLIENT, GAPI } = require('./browser-scripts');
+const { Spreadsheet } = require('./spreadsheet');
+const { FakeScript } = require('./script');
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-};
+// Apps Script web apps that anyone may call answer every origin.
+const CORS = { 'Access-Control-Allow-Origin': '*' };
+const SCRIPT_URL = /^https:\/\/script\.google\.com\/macros\/s\/([^/]+)\/exec$/;
 
 class FakeGoogle {
   constructor() {
     this.files = new Map(); // id → Spreadsheet
-    this.tokens = new Map(); // token → { valid }
+    this.scripts = new Map(); // url → FakeScript
     this.nextId = 1;
-    this.signIns = []; // { prompt, scope } for each sign-in window that opened
-    this.requests = []; // every Google API call: { method, path }
-    this.nextSignIn = 'allow'; // 'allow' | 'cancel' | 'deny'
-    this.failures = []; // queued { status, message } returned to the next API calls
+    this.requests = []; // every call to a script: { method, path: 'script <op>', op, phone }
+    this.failures = []; // queued error messages the next calls answer with
     this.beforeWriteHooks = [];
   }
 
@@ -38,135 +33,68 @@ class FakeGoogle {
     return f;
   }
 
-  /** The next sign-in window: the user allows, closes it, or Google refuses. */
-  onNextSignIn(outcome) { this.nextSignIn = outcome; }
+  /** The web app of the Apps Script in this file (a Budget or a Spreadsheet), deployed the first time it's asked for. */
+  script(file) {
+    const s = file.s || file;
+    let script = [...this.scripts.values()].find((x) => x.file === s);
+    if (!script) { script = new FakeScript(s, this.nextId++); this.scripts.set(script.url, script); }
+    return script;
+  }
 
-  /** The user's access ends on Google's side (for example removed at myaccount.google.com). */
-  revokeAllTokens() { for (const t of this.tokens.values()) t.valid = false; }
+  /** The next call to a script fails inside it (a Sheets error); the script answers with this message. */
+  failNextRequest(message) { this.failures.push(message || 'fake failure'); }
 
-  /** Whether any phone still holds a token Google accepts. */
-  hasValidAccess() { return [...this.tokens.values()].some((t) => t.valid); }
+  /** Every call fails like that until stopFailing(). */
+  failAllRequests(message) { this.alwaysFail = message || 'fake failure'; }
 
-  /** The next API call fails with this HTTP status. */
-  failNextRequest(status, message) { this.failures.push({ status, message }); }
+  /** Reading one file's entries through its script (loadAll, loadEntries) fails like that; hello and writes still go
+   *  through, so a phone can still connect to it. */
+  failReadsOf(file, message) { (this.readFailures = this.readFailures || new Map()).set(file.s || file, message || 'fake failure'); }
+  stopFailing() { this.alwaysFail = null; this.failures = []; this.readFailures = null; }
 
-  /** Every API call fails with this status until stopFailing(). */
-  failAllRequests(status, message) { this.alwaysFail = { status, message }; }
-
-  /** Reading the cells of one file fails with this status (its metadata, its year cell Баланс!B1 on its own and
-   *  other files still answer, so the file can still be picked). */
-  failReadsOf(fileId, status, message) { (this.readFailures = this.readFailures || {})[fileId] = { status, message }; }
-  stopFailing() { this.alwaysFail = null; this.failures = []; }
-
-  /** API calls get no answer at all (Wi-Fi without internet, weak signal) until answerAgain(). */
+  /** Calls get no answer at all (Wi-Fi without internet, a script that hangs) until answerAgain(). */
   stopAnswering() { this.silent = true; this.unanswered = this.unanswered || []; }
   answerAgain() { this.silent = false; for (const r of this.unanswered || []) r.abort('timedout').catch(() => {}); this.unanswered = []; }
+
+  /** The next write's answer is lost on the way back (it did reach the sheet): the phone gets no answer. */
+  loseNextAnswer() { this.loseAnswer = true; }
 
   /** Runs fn just before the next write reaches the sheet: as if another phone was a moment faster. */
   beforeNextWrite(fn) { this.beforeWriteHooks.push(fn); }
 
-  apiCalls(filter) { return this.requests.filter((r) => !filter || (r.method + ' ' + r.path).includes(filter)); }
+  /** The calls to scripts, or those whose 'script <op>' contains filter. */
+  apiCalls(filter) { return this.requests.filter((r) => !filter || r.path.includes(filter)); }
 
   /* ---------- wiring into a browser context ---------- */
 
   async attach(context, phone) {
-    await context.route(/^https:\/\/accounts\.google\.com\/gsi\/client/, (route) => route.fulfill({ contentType: 'text/javascript', body: GSI_CLIENT }));
-    await context.route(/^https:\/\/apis\.google\.com\/js\/api\.js/, (route) => route.fulfill({ contentType: 'text/javascript', body: GAPI }));
     await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) => route.fulfill({ contentType: 'text/css', body: '' }));
-    await context.route(/^https:\/\/fake-google\.test\//, (route) => this.handleControl(route, phone));
-    await context.route(/^https:\/\/(sheets|www)\.googleapis\.com\//, (route) => this.handleApi(route, phone));
+    await context.route(/^https:\/\/script\.google\.com\//, (route) => this.handleScript(route, phone));
   }
 
-  async handleControl(route, phone) {
+  async handleScript(route, phone) {
     const req = route.request();
-    const path = new URL(req.url()).pathname;
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 403, body: 'Apps Script answers no CORS preflight' });
     if (phone.offline) return route.abort('internetdisconnected');
-    if (path === '/oauth/authorize') {
-      const body = JSON.parse(req.postData() || '{}');
-      this.signIns.push({ prompt: body.prompt, scope: body.scope });
-      const outcome = this.nextSignIn; this.nextSignIn = 'allow';
-      if (outcome === 'cancel') return route.fulfill({ json: { popup_closed: true } });
-      if (outcome === 'deny') return route.fulfill({ json: { error: 'access_denied', error_description: 'Access denied' } });
-      const token = 'token-' + this.nextId++;
-      this.tokens.set(token, { valid: true });
-      return route.fulfill({ json: { access_token: token, expires_in: 3599, scope: body.scope, token_type: 'Bearer' } });
-    }
-    if (path === '/oauth/revoke') {
-      const t = this.tokens.get(req.postData()); if (t) t.valid = false;
-      return route.fulfill({ status: 200, body: '' });
-    }
-    if (path === '/picker/files') {
-      const files = [...this.files.values()].map((f) => ({ id: f.id, name: f.title }));
-      return route.fulfill({ json: files });
-    }
-    return route.fulfill({ status: 404, body: 'fake: unknown control ' + path });
-  }
-
-  async handleApi(route, phone) {
-    const req = route.request();
-    const headers = Object.assign({ 'Content-Type': 'application/json' }, CORS);
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
-    if (phone.offline) return route.abort('internetdisconnected');
+    const script = SCRIPT_URL.test(req.url()) && this.scripts.get(req.url());
+    if (!script) return route.fulfill({ status: 404, contentType: 'text/html', body: '<html>Sorry, unable to open the file at this time.</html>' });
+    if (req.method() !== 'POST') return route.fulfill({ status: 405, contentType: 'text/html', body: '<html>Script function not found: doGet</html>' });
+    if (!/^text\/plain/.test(req.headers()['content-type'] || '')) throw new Error('fake: the phone must send text/plain (no preflight)');
+    const body = req.postData() || '';
+    let op = '';
+    try { op = JSON.parse(body).op || ''; } catch (e) { /* the script answers bad-request */ }
+    this.requests.push({ method: 'POST', path: 'script ' + op, op, phone: phone.name });
     if (this.silent) { this.unanswered.push(route); return undefined; }
-    const url = new URL(req.url());
-    this.requests.push({ method: req.method(), path: decodeURIComponent(url.pathname) + url.search, phone: phone.name });
-    try {
-      const readOf = /^\/v4\/spreadsheets\/([^/:]+)\/values:batchGet$/.exec(url.pathname);
-      const yearCellOnly = readOf && url.searchParams.getAll('ranges').join() === 'Баланс!B1';
-      const failure = this.failures.shift() || this.alwaysFail || (readOf && !yearCellOnly && this.readFailures && this.readFailures[decodeURIComponent(readOf[1])]);
-      if (failure) throw new ApiError(failure.status, failure.message || 'fake failure');
-      const auth = req.headers()['authorization'] || '';
-      const tok = this.tokens.get(auth.replace(/^Bearer /, ''));
-      if (!tok || !tok.valid) throw new ApiError(401, 'Request had invalid authentication credentials.');
-      const body = req.postData() ? JSON.parse(req.postData()) : null;
-      const json = await this.dispatch(req.method(), url, body);
-      return route.fulfill({ status: 200, headers, body: JSON.stringify(json) });
-    } catch (e) {
-      if (!(e instanceof ApiError)) throw e;
-      return route.fulfill({ status: e.status, headers, body: JSON.stringify({ error: { code: e.status, message: e.message } }) });
+    const writes = ['append', 'update', 'remove'].includes(op);
+    const failure = this.failures.shift() || this.alwaysFail || (/^load/.test(op) && this.readFailures && this.readFailures.get(script.file));
+    let answer;
+    if (failure) answer = { ok: false, code: 'error', message: failure };
+    else {
+      if (writes) { const hooks = this.beforeWriteHooks.splice(0); for (const fn of hooks) await fn(); }
+      answer = script.answer(body, phone.today());
     }
-  }
-
-  async dispatch(method, url, body) {
-    const path = decodeURIComponent(url.pathname);
-    let m;
-    if (url.hostname === 'www.googleapis.com' && method === 'POST' && (m = /^\/drive\/v3\/files\/([^/]+)\/copy$/.exec(path))) {
-      const src = this.sheet(m[1]);
-      await this.runWriteHooks();
-      const copy = src.copy('sheet-' + this.nextId++, body && body.name ? body.name : 'Copy of ' + src.title);
-      this.files.set(copy.id, copy);
-      return { kind: 'drive#file', id: copy.id, name: copy.title, mimeType: 'application/vnd.google-apps.spreadsheet' };
-    }
-    if (url.hostname !== 'sheets.googleapis.com') throw new ApiError(404, 'fake: unknown API ' + url.hostname + path);
-    if ((m = /^\/v4\/spreadsheets\/([^/:]+)$/.exec(path)) && method === 'GET') return this.sheet(m[1]).metadata();
-    if ((m = /^\/v4\/spreadsheets\/([^/:]+)\/values:batchGet$/.exec(path)) && method === 'GET') {
-      const s = this.sheet(m[1]);
-      if (url.searchParams.get('valueRenderOption') !== 'UNFORMATTED_VALUE') throw new ApiError(400, 'fake: expected UNFORMATTED_VALUE');
-      return { spreadsheetId: s.id, valueRanges: url.searchParams.getAll('ranges').map((r) => { const values = s.read(r); return Object.assign({ range: r, majorDimension: 'ROWS' }, values.length ? { values } : {}); }) };
-    }
-    if ((m = /^\/v4\/spreadsheets\/([^/:]+)\/values\/(.+)$/.exec(path)) && method === 'PUT') {
-      const s = this.sheet(m[1]);
-      if (url.searchParams.get('valueInputOption') !== 'RAW') throw new ApiError(400, 'fake: expected valueInputOption=RAW');
-      await this.runWriteHooks();
-      return Object.assign({ spreadsheetId: s.id }, s.write(m[2], body.values));
-    }
-    if ((m = /^\/v4\/spreadsheets\/([^/:]+):batchUpdate$/.exec(path)) && method === 'POST') {
-      const s = this.sheet(m[1]);
-      await this.runWriteHooks();
-      return Object.assign({ spreadsheetId: s.id }, s.batchUpdate(body.requests));
-    }
-    throw new ApiError(404, 'fake: unknown Sheets call ' + method + ' ' + path);
-  }
-
-  sheet(id) {
-    const s = this.files.get(id);
-    if (!s) throw new ApiError(404, 'Requested entity was not found.');
-    return s;
-  }
-
-  async runWriteHooks() {
-    const hooks = this.beforeWriteHooks.splice(0);
-    for (const fn of hooks) await fn();
+    if (writes && this.loseAnswer) { this.loseAnswer = false; return route.abort('connectionreset'); }
+    return route.fulfill({ status: 200, headers: Object.assign({ 'Content-Type': 'application/json' }, CORS), body: JSON.stringify(answer) });
   }
 }
 

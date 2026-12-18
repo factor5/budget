@@ -1,4 +1,4 @@
-/* Data layer: Google Sheets (real) and Demo (in memory, for trying the app). */
+/* Data layer: the sheet's Apps Script web app (real) and Demo (in memory, for trying the app). */
 (function () {
   'use strict';
   const T = (k, v) => (window.I18N ? window.I18N.t(k, v) : k);
@@ -9,39 +9,20 @@
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* storage unavailable */ } },
   };
 
-  // Google Sheets stores dates as days since 30 Dec 1899.
+  // Google Sheets stores dates as days since 30 Dec 1899; the script sends them so.
   const EPOCH = Date.UTC(1899, 11, 30);
-  const isoToSerial = (iso) => { const [y, m, d] = iso.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - EPOCH) / 864e5); };
-  // How the author's sheet shows dates in column A of Записи, Приходи and Инвестиции (locale bg_BG).
-  const DATE_FORMAT = { type: 'DATE', pattern: 'dd.mm.yyyy' };
   const serialToIso = (n) => new Date(EPOCH + Math.round(n) * 864e5).toISOString().slice(0, 10);
 
-  // Layout of the file for all years ("budget template all years", docs/specs/one-file-all-years.md).
-  const L = {
-    entries: 'Записи',
-    income: 'Приходи',
-    invest: 'Инвестиции',
-    balance: 'Баланс',
-    lists: 'Категории',
-  };
+  // A read that gets no answer gives up after this long (the script can be slow to wake). Writes are never cut short:
+  // one that did reach the sheet would otherwise be sent a second time.
+  const READ_TIMEOUT = 20000; // ms
 
-  const READ_TIMEOUT = 15000; // ms
-
-  class NeedsSignIn extends Error { constructor() { super('needs-sign-in'); this.code = 'needs-sign-in'; } }
   class Offline extends Error { constructor() { super('offline'); this.code = 'offline'; } }
+  // The script refused the key: wrong, or removed in the sheet (Разходи → Премахни телефон).
+  class NoAccess extends Error { constructor() { super(T('badKey')); this.code = 'no-access'; } }
+  // The link doesn't answer as the script does.
+  class BadUrl extends Error { constructor() { super(T('badUrl')); this.code = 'bad-url'; } }
 
-  function loadScript(src) {
-    return new Promise((resolve, reject) => {
-      if (document.querySelector('script[src="' + src + '"]')) { resolve(); return; }
-      const s = document.createElement('script');
-      s.src = src; s.async = true; s.onload = () => resolve(); s.onerror = () => reject(new Error(T('loadFailed', { src })));
-      document.head.appendChild(s);
-    });
-  }
-
-  // Баланс!B1: the year Баланс shows. A yearly file (the old layout) has nothing there.
-  const YEAR_CELL = L.balance + '!B1';
-  const yearOf = (rows) => { const v = rows[0] && rows[0][0]; return typeof v === 'number' && v > 1900 ? v : null; };
   // Баланс!A4:O21: rows 5–11 the month statement of the year in B1; column B is January.
   // Read only to compare with the app's own numbers.
   function parseBalance(rows, year) {
@@ -52,9 +33,7 @@
   }
 
   // Категории: A category, B group, C вид, D active mark ("не" = retired); F cars with the mark in G;
-  // I income sources; K investment types (the current year's lists, no mark).
-  const LIST_RANGES = [L.lists + '!A2:D101', L.lists + '!F2:G21', L.lists + '!I2:I15', L.lists + '!K2:K12'];
-  const DATA_RANGES = [L.entries + '!A2:F', L.income + '!A2:D', L.invest + '!A2:D'];
+  // I income sources; K investment types (the current year's lists, no mark). The script sends each as its rows.
   const blank = (v) => v === '' || v == null;
   const isoOf = (v) => (typeof v === 'number' ? serialToIso(v) : String(v));
   const retired = (v) => String(v == null ? '' : v).trim().toLowerCase() === 'не';
@@ -87,248 +66,130 @@
     return out;
   }
 
-  /* ---------------- Google ---------------- */
+  /* ---------------- The sheet's Apps Script ---------------- */
+  // Every read and write goes to the web app in the sheet's Apps Script (apps-script/web-app.js,
+  // docs/specs/apps-script-web-app.md). The phone proves it is allowed with a key of its own: no Google sign-in.
+
   // Same date, amount, category, car, one-off and note: the same entry as far as anyone can tell.
   const sameEntry = (x, o) => x.date === o.date && Math.abs(x.amount - o.amount) < 0.005 && x.cat === o.cat && (x.car || '') === (o.car || '') && (x.note || '') === (o.note || '') && !!x.oneOff === !!o.oneOff;
 
-  class GoogleBackend {
-    constructor(cfg) {
-      this.cfg = cfg || {};
-      this.token = store.get('g.token', null);
-      this.sheet = store.get('g.sheet', null);
-      this.consented = store.get('g.consented', false);
-      store.del('g.lastYear'); // last year's file, picked separately before one file held every year
-      this.tokenClient = null;
-      this.signingIn = null; // the open sign-in window, if any
-      this.scriptsReady = null;
+  // The web app's link as Google shows it (Deploy → Manage deployments → Web app URL).
+  const SCRIPT_URL = /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/;
+
+  // An entry as the script takes it: only the fields it knows (row only for the entry being changed).
+  function plain(e, withRow) {
+    const o = { date: e.date, amount: e.amount, cat: e.cat };
+    if (e.car != null) o.car = String(e.car);
+    if (e.oneOff != null) o.oneOff = !!e.oneOff;
+    if (e.note != null) o.note = String(e.note);
+    if (withRow) o.row = e.row;
+    return o;
+  }
+
+  class ScriptBackend {
+    constructor() {
+      this.url = store.get('s.url', '');
+      this.key = store.get('s.key', '');
+      this.name = store.get('s.name', '');
+      this.noAccess = store.get('s.noAccess', false);
+      // Kept by the versions that signed in with Google; nothing reads them any more.
+      ['g.token', 'g.sheet', 'g.consented', 'g.lastYear'].forEach((k) => store.del(k));
       this.demo = false;
     }
 
-    get configured() {
-      const c = this.cfg;
-      return !!(c.CLIENT_ID && c.API_KEY && c.APP_ID) && !/PASTE_/.test(c.CLIENT_ID + c.API_KEY + c.APP_ID);
-    }
-    get hasSheet() { return !!(this.sheet && this.sheet.id); }
-    get sheetId() { return this.sheet ? this.sheet.id : null; }
-    get sheetName() { return this.sheet ? this.sheet.name : ''; }
-    get signedIn() { return !!(this.token && this.token.exp > Date.now() + 60000); }
-    // Google's hour has run out or has less than 10 minutes left (docs/specs/renew-sign-in.md).
-    get renewDue() { return !(this.token && this.token.exp > Date.now() + 10 * 60000); }
+    get hasSheet() { return !!(this.url && this.key); }
+    get sheetId() { return this.hasSheet ? this.url : null; }
+    get sheetName() { return this.name; }
+    // Connected with a key the script still takes: reads and writes may go out.
+    get ready() { return this.hasSheet && !this.noAccess; }
 
-    preload() {
-      if (!this.configured) return Promise.resolve();
-      if (!this.scriptsReady) {
-        this.scriptsReady = Promise.all([
-          loadScript('https://accounts.google.com/gsi/client'),
-          loadScript('https://apis.google.com/js/api.js'),
-        ]).then(() => {
-          this.tokenClient = google.accounts.oauth2.initTokenClient({
-            client_id: this.cfg.CLIENT_ID,
-            scope: 'https://www.googleapis.com/auth/drive.file',
-            callback: () => {},
-          });
-          return new Promise((res) => gapi.load('picker', res));
-        });
-      }
-      return this.scriptsReady;
-    }
+    setNoAccess(on) { this.noAccess = !!on; if (on) store.set('s.noAccess', true); else store.del('s.noAccess'); }
 
-    // Must be called straight from a tap: Google opens a short sign-in window.
-    // { renew: true } asks for a new hour even while the old one hasn't fully run out.
-    // Only one window at a time: a second call while it's open waits for the same one.
-    signIn(opts) {
-      if (this.signingIn) return this.signingIn;
-      if (this.signedIn && !(opts && opts.renew)) return Promise.resolve();
-      if (!this.tokenClient) return Promise.reject(new Error(T('googleLoading')));
-      const run = new Promise((resolve, reject) => {
-        this.tokenClient.callback = (r) => {
-          if (r.error) { reject(new Error(r.error_description || r.error)); return; }
-          this.token = { value: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000 };
-          this.consented = true;
-          store.set('g.token', this.token); store.set('g.consented', true);
-          resolve();
-        };
-        this.tokenClient.error_callback = (e) => reject(new Error(e && e.type === 'popup_closed' ? T('signInCancelled') : T('signInFailed')));
-        this.tokenClient.requestAccessToken({ prompt: this.consented ? '' : 'consent' });
-      });
-      this.signingIn = run;
-      const done = () => { if (this.signingIn === run) this.signingIn = null; };
-      run.then(done, done);
-      return run;
-    }
-
-    signOut() {
-      if (this.token && window.google && google.accounts && google.accounts.oauth2) {
-        try { google.accounts.oauth2.revoke(this.token.value, () => {}); } catch (e) { /* ignore */ }
-      }
-      this.token = null; this.sheet = null; this.consented = false;
-      store.del('g.token'); store.del('g.sheet'); store.del('g.consented');
-    }
-
-    async api(method, url, body) {
+    // One call to the script: the key and { op, ... }. A read gives up after READ_TIMEOUT by the phone's clock.
+    async call(body, read) {
       if (!navigator.onLine) throw new Offline();
-      if (!this.signedIn) throw new NeedsSignIn();
+      const ctl = read && window.AbortController ? new AbortController() : null;
+      const started = Date.now();
+      let timedOut = false;
+      const tick = ctl ? setInterval(() => { if (Date.now() - started >= READ_TIMEOUT) { timedOut = true; ctl.abort(); } }, 1000) : null;
       let res;
-      // A read that gets no answer (Wi-Fi without internet, weak signal) gives up after a while instead of hanging.
-      // Writes are never cut short: one that did reach Google would then be sent a second time.
-      const ctl = method === 'GET' && window.AbortController ? new AbortController() : null;
-      const timer = ctl ? setTimeout(() => ctl.abort(), READ_TIMEOUT) : null;
       try {
-        res = await fetch(url, {
-          method,
-          headers: Object.assign({ Authorization: 'Bearer ' + this.token.value }, body ? { 'Content-Type': 'application/json' } : {}),
-          body: body ? JSON.stringify(body) : undefined,
+        // As text/plain the browser sends it straight away, without first asking the script (a CORS preflight),
+        // which Apps Script doesn't answer.
+        res = await fetch(this.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(Object.assign({ key: this.key }, body)),
           signal: ctl ? ctl.signal : undefined,
         });
-      } catch (e) { throw new Offline(); }
-      finally { clearTimeout(timer); }
-      if (res.status === 401) { this.token = null; store.del('g.token'); throw new NeedsSignIn(); }
-      if (!res.ok) {
-        let msg = T('errorN', { n: res.status });
-        try { const j = await res.json(); if (j.error && j.error.message) msg = j.error.message; } catch (e) { /* no body */ }
-        throw new Error(msg);
+      } catch (e) { const err = new Offline(); err.timedOut = timedOut; throw err; }
+      finally { clearInterval(tick); }
+      if (!res.ok) { const err = new Error(T('errorN', { n: res.status })); err.code = 'http'; throw err; }
+      let j;
+      try { j = await res.json(); } catch (e) { throw new BadUrl(); }
+      if (!j || typeof j.ok !== 'boolean') throw new BadUrl();
+      if (j.ok) return j;
+      if (j.code === 'bad-key') throw new NoAccess();
+      if (j.code === 'row-changed') { const err = new Error(T('entryMoved')); err.code = 'moved'; throw err; }
+      throw new Error(j.message || T('somethingWrong'));
+    }
+
+    // A call with the kept key. A refused key stops everything until a working one is entered.
+    async request(body, read) {
+      try { return await this.call(body, read); } catch (e) { if (e.code === 'no-access') this.setNoAccess(true); throw e; }
+    }
+
+    // Настройки → Връзка: asks the script for its file's name with this link and key, and keeps them only if it answers.
+    async connect(url, key) {
+      url = String(url || '').trim(); key = String(key || '').trim();
+      if (!SCRIPT_URL.test(url)) throw new BadUrl();
+      if (!key) throw new NoAccess();
+      if (!navigator.onLine) throw new Offline();
+      const was = { url: this.url, key: this.key };
+      this.url = url; this.key = key;
+      let j;
+      try { j = await this.call({ op: 'hello' }, true); } catch (e) {
+        Object.assign(this, was);
+        // Online, yet no answer at all, or Google's own error page (no script at that link).
+        if ((e.code === 'offline' && navigator.onLine && !e.timedOut) || e.code === 'http') throw new BadUrl();
+        throw e;
       }
-      return res.status === 204 ? null : res.json();
+      this.name = String(j.name || '');
+      store.set('s.url', url); store.set('s.key', key); store.set('s.name', this.name);
+      this.setNoAccess(false);
+      return this.name;
     }
 
-    sheetsUrl(path, id) { return 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(id || this.sheet.id) + path; }
-
-    // id: a file other than the connected one (a file being picked).
-    async getRanges(ranges, id) {
-      const q = ranges.map((r) => 'ranges=' + encodeURIComponent(r)).join('&');
-      const j = await this.api('GET', this.sheetsUrl('/values:batchGet?' + q + '&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER', id));
-      return j.valueRanges.map((v) => v.values || []);
+    // Forgets the link and the key on this phone.
+    disconnect() {
+      this.url = ''; this.key = ''; this.name = '';
+      ['s.url', 's.key', 's.name', 's.noAccess'].forEach((k) => store.del(k));
+      this.noAccess = false;
     }
 
-    pickFile(title) {
-      return new Promise((resolve, reject) => {
-        const view = new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS).setMode(google.picker.DocsViewMode.LIST);
-        const picker = new google.picker.PickerBuilder()
-          .setTitle(title)
-          .addView(view)
-          .setOAuthToken(this.token.value)
-          .setDeveloperKey(this.cfg.API_KEY)
-          .setAppId(this.cfg.APP_ID)
-          .setLocale('bg')
-          .setCallback((data) => {
-            if (data.action === google.picker.Action.PICKED) resolve({ id: data.docs[0].id, name: data.docs[0].name });
-            else if (data.action === google.picker.Action.CANCEL) reject(new Error('cancel'));
-          })
-          .build();
-        picker.setVisible(true);
-      });
-    }
-
-    async useFile(file) {
-      const meta = await this.api('GET', 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(file.id) + '?fields=properties.title,sheets.properties.sheetId,sheets.properties.title');
-      const ids = {};
-      meta.sheets.forEach((s) => { ids[s.properties.title] = s.properties.sheetId; });
-      const missing = [L.entries, L.income, L.invest, L.balance, L.lists].filter((t) => !(t in ids));
-      if (missing.length) throw new Error(T('wrongFormat', { missing: missing.join(', ') }));
-      // A yearly file (no year in Баланс!B1) isn't used: its Категории columns mean other lists.
-      const [cell] = await this.getRanges([YEAR_CELL], file.id);
-      if (!yearOf(cell)) { const err = new Error(T('oldLayout')); err.code = 'old-layout'; throw err; }
-      this.sheet = { id: file.id, name: meta.properties.title, sheetIds: ids };
-      store.set('g.sheet', this.sheet);
-      return this.sheet;
-    }
-
-    async pickSheet() {
-      await this.signIn();
-      const file = await this.pickFile(T('pickYear'));
-      return this.useFile(file);
-    }
-
-    async loadLists() {
-      const [cats, cars, inc, inv] = await this.getRanges(LIST_RANGES);
-      return parseLists(cats, cars, inc, inv);
-    }
-
-    // Income and deposits: Дата, Сума, Източник/Тип, Бележка.
-    async loadOther(kind) {
-      const [rows] = await this.getRanges([(kind === 'income' ? L.income : L.invest) + '!A2:D']);
-      return parseOther(rows);
-    }
-
-    async loadEntries() { return parseEntries((await this.getRanges([L.entries + '!A2:F']))[0]); }
-
-    // Every year's lists, expenses, income and deposits in one read, with the year cell (a yearly file has none:
-    // { oldLayout: true }, nothing else is used). With { balance: true } also the Баланс tab, which the app only
-    // compares its own numbers with (docs/specs/report-from-entries.md).
+    // Every year's lists, expenses, income and deposits in one read, as the Sheets API gave them before. A yearly file
+    // (the old layout: no year in Баланс!B1) gives { oldLayout: true }, nothing else is used. With { balance: true }
+    // also the Баланс tab, which the app only compares its own numbers with (docs/specs/report-from-entries.md).
     async loadAll(opts) {
       const withBalance = !!(opts && opts.balance);
-      const r = await this.getRanges([YEAR_CELL].concat(LIST_RANGES, DATA_RANGES, withBalance ? [L.balance + '!A4:O21'] : []));
-      const year = yearOf(r[0]);
-      if (!year) return { oldLayout: true };
+      const j = await this.request({ op: 'loadAll', balance: withBalance }, true);
+      if (!j.year) return { oldLayout: true };
       return {
-        lists: parseLists(r[1], r[2], r[3], r[4]),
-        entries: parseEntries(r[5]), income: parseOther(r[6]), invest: parseOther(r[7]),
-        balance: withBalance ? parseBalance(r[8], year) : null,
+        lists: parseLists(j.cats || [], j.cars || [], j.sources || [], j.types || []),
+        entries: parseEntries(j.entries || []), income: parseOther(j.income || []), invest: parseOther(j.invest || []),
+        balance: withBalance ? parseBalance(j.balance || [], j.year) : null,
       };
     }
 
-    async nextRow(tab) {
-      const [col] = await this.getRanges([tab + '!A:A']);
-      return col.length + 1;
-    }
+    async loadEntries() { return parseEntries((await this.request({ op: 'loadEntries', kind: 'expense' }, true)).rows || []); }
 
-    async write(range, values) {
-      return this.api('PUT', this.sheetsUrl('/values/' + encodeURIComponent(range) + '?valueInputOption=RAW'), { range, values: [values] });
-    }
-
-    // Adds a row by inserting fresh cells at the first empty row, in one atomic request.
-    // If two phones save at the same moment, each insert gets its own row: nothing is overwritten.
-    async insertRow(tab, values) {
-      const sheetId = this.sheet.sheetIds[tab];
-      const r = await this.nextRow(tab);
-      const idx = r - 1, cols = values.length;
-      const cell = (v) => ({ userEnteredValue: typeof v === 'number' ? { numberValue: v } : typeof v === 'boolean' ? { boolValue: v } : { stringValue: String(v) } });
-      const span = (row, c1 = cols) => ({ sheetId, startRowIndex: row, endRowIndex: row + 1, startColumnIndex: 0, endColumnIndex: c1 });
-      await this.api('POST', this.sheetsUrl(':batchUpdate'), {
-        requests: [
-          { insertRange: { range: span(idx), shiftDimension: 'ROWS' } },
-          // Same formats, checkbox and dropdowns as the last entry above. The row below is usually
-          // empty and unformatted (the app adds at the bottom); only the first entry has nothing above.
-          { copyPaste: { source: span(idx > 1 ? idx - 1 : idx + 1), destination: span(idx), pasteType: 'PASTE_FORMAT' } },
-          // The date always as a date, even if the row it copied from had none ("46353" otherwise).
-          { repeatCell: { range: span(idx, 1), cell: { userEnteredFormat: { numberFormat: DATE_FORMAT } }, fields: 'userEnteredFormat.numberFormat' } },
-          { updateCells: { start: { sheetId, rowIndex: idx, columnIndex: 0 }, rows: [{ values: values.map(cell) }], fields: 'userEnteredValue' } },
-        ],
-      });
-      return r;
-    }
-
-    async append(kind, e) {
-      if (kind === 'expense') return this.insertRow(L.entries, [isoToSerial(e.date), e.amount, e.cat, e.car || '', !!e.oneOff, e.note || '']);
-      return this.insertRow(kind === 'income' ? L.income : L.invest, [isoToSerial(e.date), e.amount, e.cat, e.note || '']);
-    }
-
-    // Before changing or deleting, make sure the row still holds this entry:
-    // someone else may have added or deleted rows since this phone last loaded.
-    async locate(orig, kind) {
-      const all = !kind || kind === 'expense' ? await this.loadEntries() : await this.loadOther(kind);
-      const same = (x) => sameEntry(x, orig);
-      const atRow = all.find((x) => x.row === orig.row);
-      if (atRow && same(atRow)) return orig.row;
-      const matches = all.filter(same);
-      if (matches.length) return matches.reduce((a, b) => (Math.abs(b.row - orig.row) < Math.abs(a.row - orig.row) ? b : a)).row;
-      const err = new Error(T('entryMoved')); err.code = 'moved'; throw err;
-    }
-
-    async update(row, e, orig) {
-      const r = orig ? await this.locate(orig) : row;
-      await this.write(L.entries + '!A' + r + ':F' + r, [isoToSerial(e.date), e.amount, e.cat, e.car || '', !!e.oneOff, e.note || '']);
-      return r;
-    }
-
-    // kind: 'expense' (default), 'income' or 'invest'; picks the tab.
-    async remove(row, orig, kind) {
-      const r = orig ? await this.locate(orig, kind) : row;
-      const tab = !kind || kind === 'expense' ? L.entries : kind === 'income' ? L.income : L.invest;
-      await this.api('POST', this.sheetsUrl(':batchUpdate'), {
-        requests: [{ deleteDimension: { range: { sheetId: this.sheet.sheetIds[tab], dimension: 'ROWS', startIndex: r - 1, endIndex: r } } }],
-      });
-      return r;
+    // A change from the waiting queue: { id, op: 'append' | 'update' | 'remove', kind, entry, orig }. The script
+    // remembers the id for 6 hours, so sending it again after a lost answer doesn't write twice. Resolves to its row.
+    async send(change) {
+      const body = { op: change.op || 'append', id: change.id, kind: change.kind };
+      if (change.entry) body.entry = plain(change.entry);
+      if (change.orig) body.orig = plain(change.orig, true);
+      return (await this.request(body)).row;
     }
   }
 
@@ -349,7 +210,7 @@
 
   class DemoBackend {
     constructor() {
-      this.demo = true; this.configured = true; this.hasSheet = true; this.signedIn = true; this.sheetId = 'demo';
+      this.demo = true; this.hasSheet = true; this.ready = true; this.noAccess = false; this.sheetId = 'demo';
       Object.defineProperty(this, 'sheetName', { get: () => T('demoSheet'), configurable: true });
       const y = new Date().getFullYear(), m = new Date().getMonth() + 1;
       const pad = (n) => String(n).padStart(2, '0');
@@ -396,10 +257,6 @@
       this.income = income.sort((a, b) => (a.date < b.date ? -1 : 1)).map((e, i) => Object.assign({ row: i + 2 }, e));
       this.invest = [];
     }
-    preload() { return Promise.resolve(); }
-    signIn() { return Promise.resolve(); }
-    signOut() {}
-    pickSheet() { return Promise.resolve({ id: this.sheetId, name: this.sheetName }); }
     wait() { return new Promise((r) => setTimeout(r, 250)); }
     async loadLists() {
       await this.wait();
@@ -425,31 +282,28 @@
       }
       return data;
     }
-    async append(kind, e) {
+    // The same changes the script takes (ScriptBackend.send), on the made-up entries.
+    async send(change) {
       await this.wait();
       if (!navigator.onLine) throw new Offline();
-      if (kind === 'expense') { const row = Math.max(1, ...this.entries.map((x) => x.row)) + 1; this.entries.push(Object.assign({ row }, e)); return row; }
-      (kind === 'income' ? this.income : this.invest).push(Object.assign({}, e));
-      return 0;
-    }
-    async update(row, e) { await this.wait(); if (!navigator.onLine) throw new Offline(); const i = this.entries.findIndex((x) => x.row === row); if (i >= 0) this.entries[i] = Object.assign({ row }, e); }
-    async remove(row, orig, kind) {
-      await this.wait(); if (!navigator.onLine) throw new Offline();
-      if (kind && kind !== 'expense') {
-        const list = kind === 'income' ? this.income : this.invest;
-        const i = list.findIndex((x) => sameEntry(x, orig));
-        if (i < 0) { const err = new Error(T('entryMoved')); err.code = 'moved'; throw err; }
-        list.splice(i, 1); return 0;
+      const op = change.op || 'append', kind = change.kind, e = change.entry, orig = change.orig;
+      const list = kind === 'income' ? this.income : kind === 'invest' ? this.invest : this.entries;
+      if (op === 'append') {
+        const row = Math.max(1, ...list.map((x) => x.row)) + 1;
+        list.push(Object.assign({ row }, e));
+        return row;
       }
-      if (orig && !this.entries.some((x) => x.row === row && sameEntry(x, orig))) {
-        const m = this.entries.find((x) => sameEntry(x, orig));
-        if (!m) { const err = new Error(T('entryMoved')); err.code = 'moved'; throw err; }
-        row = m.row;
-      }
-      this.entries = this.entries.filter((x) => x.row !== row).map((x) => (x.row > row ? Object.assign({}, x, { row: x.row - 1 }) : x));
+      // The row that still holds the entry, as the script finds it.
+      let i = list.findIndex((x) => x.row === orig.row && sameEntry(x, orig));
+      if (i < 0) i = list.findIndex((x) => sameEntry(x, orig));
+      if (i < 0) { const err = new Error(T('entryMoved')); err.code = 'moved'; throw err; }
+      const row = list[i].row;
+      if (op === 'update') { list[i] = Object.assign({ row }, e); return row; }
+      list.splice(i, 1);
+      list.forEach((x, j) => { if (x.row > row) list[j] = Object.assign({}, x, { row: x.row - 1 }); });
       return row;
     }
   }
 
-  window.Backend = { GoogleBackend, DemoBackend, NeedsSignIn, Offline, store, isoToSerial, serialToIso };
+  window.Backend = { ScriptBackend, DemoBackend, Offline, store, sameEntry };
 })();

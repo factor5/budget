@@ -121,12 +121,12 @@ test.describe('offline', () => {
     await expect(phone.reportNotes()).toHaveCount(0);
   });
 
-  test('the numbers survive reopening the app, also signed out', async ({ phone, google }) => {
+  test('the numbers survive reopening the app, also when the key has been removed', async ({ phone, google, budget }) => {
     await phone.goTo('month');
     expect((await phone.monthSummary()).spending).toBe(900);
-    await phone.laterBy(2 * 60 * 60 * 1000);
+    google.script(budget).removePhone('phone 1');
     await phone.reload();
-    google.onNextSignIn('cancel'); // the first tap's renewal window is closed, so the app stays signed out
+    await expect(phone.statusBadge()).toHaveText('No access');
     await phone.goTo('month');
     expect((await phone.monthSummary()).spending).toBe(900);
     await expect(phone.reportNotes()).toHaveCount(0);
