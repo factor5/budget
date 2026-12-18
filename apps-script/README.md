@@ -101,9 +101,12 @@ On a computer, in "budget all years" → **Extensions → Apps Script**, with th
 1. Open `appsscript.json` and replace everything in it with this folder's `appsscript.json` (it adds the web app and
    the permission for the Разходи menu).
 2. **+** → **Script**, name it `web-app`, and paste **`web-app.js`** into it. **Save** (Ctrl+S).
-3. Choose the function **`setup`** and press **Run**. Google asks for permission again, as in step 6 of the email
-   report, now with one more box: *Display and run third-party web content in prompts and sidebars inside Google
-   applications*, which is the **Разходи** menu's windows. **Select all** → **Continue**.
+3. Open the file **`report-email`** (left): the toolbar's function list shows only the open file's functions, and
+   `setup` is in `report-email`, not in `web-app`. Choose **`setup`** and press **Run**. Google asks for permission
+   again, as in step 6 of the email report, now with one more box: *Display and run third-party web content in
+   prompts and sidebars inside Google applications*, which is the **Разходи** menu's windows. **Select all** →
+   **Continue**. If it finishes without asking, `appsscript.json` wasn't saved with the new contents: paste it
+   again, Ctrl+S, and run `setup` again.
 4. **Deploy → New deployment.** ⚙ next to **Select type** → **Web app**.
    - **Description:** `Разходи`.
    - **Execute as:** **Me**. The script reads and writes the sheet as you.
