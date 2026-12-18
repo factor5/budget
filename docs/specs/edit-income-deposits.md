@@ -56,7 +56,7 @@ This feature gives income and deposits the same edit and delete that expenses ha
 ## Sheet
 
 Nothing new. An edit rewrites the entry's own row in **Приходи** (A Дата, B Сума, C Източник, D Бележка) or
-**Инвестиции** (A Дата, B Сума, C Вид, D Бележка); a delete removes it. The Apps Script web app already does both
+**Инвестиции** (A Дата, B Сума, C Тип, D Бележка); a delete removes it. The Apps Script web app already does both
 (`update` and `remove` for kinds `income` and `invest`, each after checking that the row still holds that entry);
 only the phone changes.
 

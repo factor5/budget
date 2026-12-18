@@ -138,7 +138,7 @@
     connectForm: { url: '', key: '', error: '' }, // Настройки → Връзка as typed, kept when connecting fails
     // Последни's side: 'expense', 'income' or 'invest'. Remembered, and set by each save on Нов
     // (docs/specs/edit-income-deposits.md).
-    recentKind: ['expense', 'income', 'invest'].includes(store.get(K('recentKind'))) ? store.get(K('recentKind')) : 'expense',
+    recentKind: ({ income: 'income', invest: 'invest' })[store.get(K('recentKind'))] || 'expense',
     editing: null,
     editingKind: 'expense',
     confirmDelete: false,
@@ -151,7 +151,13 @@
   // Where the phone keeps each kind of entry: S.entries, S.income or S.invest (and their cache.* copies).
   const listOf = (kind) => (kind === 'expense' ? 'entries' : kind);
   const queuedAdds = (kind) => S.queue.filter((q) => isAdd(q) && q.kind === kind);
-  const KINDS = ['expense', 'income', 'invest'];
+  // Each kind's texts on Последни: the switch, the second picker (and the edit sheet's field), the search box.
+  const KIND_TEXT = {
+    expense: { side: 'sideExpense', picker: 'category', search: 'searchPh' },
+    income: { side: 'sideIncome', picker: 'source', search: 'searchNotesPh' },
+    invest: { side: 'sideInvest', picker: 'type', search: 'searchNotesPh' },
+  };
+  const KINDS = Object.keys(KIND_TEXT);
   function setRecentKind(kind) { S.recentKind = kind; store.set(K('recentKind'), kind); }
   // Kept by earlier versions (before Отчет was calculated from the entries, and last year's own file); nothing reads them.
   ['cache.balance', 'cache.lastYear', 'cache.lastYearEntries'].forEach((k) => store.del(K(k)));
@@ -281,7 +287,7 @@
   }
   async function sendQueue() {
     flushing = true; renderSync();
-    let sent = 0, moved = false;
+    let sent = 0;
     const touched = new Set(); // the kinds whose rows may have moved: read again below
     try {
       while (S.queue.length) {
@@ -290,7 +296,7 @@
         try { row = await backend.send(q); } catch (e) {
           // Another phone changed or deleted the entry: this change is dropped and the list read again (below).
           if (!(e.code === 'moved' && !isAdd(q))) throw e;
-          S.queue.shift(); saveQueue(); moved = true; touched.add(q.kind);
+          S.queue.shift(); saveQueue(); touched.add(q.kind);
           toast(e.message, 4000);
           continue;
         }
@@ -737,7 +743,7 @@
     const sideBtn = (k, label) => h('button', { type: 'button', 'aria-pressed': String(kind === k),
       onclick: () => { if (k === kind) return; setRecentKind(k); S.recentCat = ''; S.recentShown = PAGE; render(); } }, label);
     wrap.prepend(h('div', { class: 'seg recent-side', role: 'group', 'aria-label': t('recentSide') },
-      ...KINDS.map((k) => sideBtn(k, t({ expense: 'sideExpense', income: 'sideIncome', invest: 'sideInvest' }[k])))));
+      ...KINDS.map((k) => sideBtn(k, t(KIND_TEXT[k].side)))));
     const all = recentAll(kind);
     // The month choices are this year's; search and the category filter cover every year.
     const year = thisYear(), lastMonth = new Date().getMonth() + 1;
@@ -750,13 +756,13 @@
     const usedCats = [...new Set(all.map((e) => e.cat).filter(Boolean))];
     const listed = kindNames(kind);
     const ordered = listed.filter((n) => usedCats.includes(n)).concat(usedCats.filter((n) => !listed.includes(n)));
-    const catSel = h('select', { class: 'input', 'aria-label': t(pickerKey(kind)), onchange: (ev) => { S.recentCat = ev.target.value; S.recentShown = PAGE; render(); } },
+    const catSel = h('select', { class: 'input', 'aria-label': t(KIND_TEXT[kind].picker), onchange: (ev) => { S.recentCat = ev.target.value; S.recentShown = PAGE; render(); } },
       h('option', { value: '', selected: rc === '' ? 'selected' : null }, t('allShort')),
       ordered.map((n) => h('option', { value: n, selected: rc === n ? 'selected' : null }, n)));
     const results = h('div', { class: 'results' });
     const clearBtn = h('button', { type: 'button', class: 'search-clear', 'aria-label': t('clearSearch'), hidden: !S.recentQuery || null }, svg(ICON.x));
     const box = h('input', { id: 'recent-search', class: 'input', type: 'search', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false',
-      placeholder: t(kind === 'expense' ? 'searchPh' : 'searchNotesPh'), 'aria-label': t(kind === 'expense' ? 'searchPh' : 'searchNotesPh'), value: S.recentQuery || '' });
+      placeholder: t(KIND_TEXT[kind].search), 'aria-label': t(KIND_TEXT[kind].search), value: S.recentQuery || '' });
     const onQuery = () => {
       S.recentQuery = box.value; S.recentShown = PAGE;
       clearBtn.hidden = !box.value;
@@ -783,7 +789,6 @@
     if (!S.lists) return [];
     return kind === 'income' ? S.lists.incomeSources : kind === 'invest' ? S.lists.investTypes : S.lists.cats.map((c) => c.name);
   }
-  const pickerKey = (kind) => (kind === 'income' ? 'source' : kind === 'invest' ? 'type' : 'category');
   // One kind's entries: waiting ones first, then the sheet's, newest first.
   function recentAll(kind) {
     return queuedAdds(kind).map((q) => Object.assign({ pending: true }, q.entry))
@@ -841,7 +846,7 @@
   }
 
   function openEdit(e, kind) {
-    S.editing = Object.assign({}, e); S.editingOrig = Object.assign({}, e); S.editingKind = kind || 'expense'; S.confirmDelete = false;
+    S.editing = Object.assign({}, e); S.editingOrig = Object.assign({}, e); S.editingKind = kind; S.confirmDelete = false;
     renderEdit();
   }
   function renderEdit() {
@@ -888,7 +893,7 @@
       h('div', { class: 'grid2' },
         h('label', { class: 'field' }, t('amountEur'), h('input', { class: 'input', type: 'text', inputmode: 'decimal', value: Number(e.amount).toFixed(2).replace('.', dec()), oninput: (ev) => { e.amount = parseAmount(ev.target.value); } })),
         h('label', { class: 'field' }, t('date'), h('input', { class: 'input', type: 'date', value: e.date, max: todayIso(), onchange: (ev) => { e.date = ev.target.value || e.date; }, onclick: (ev) => openPicker(ev.target) }))),
-      h('label', { class: 'field' }, t(pickerKey(kind)), h('select', { class: 'input', onchange: (ev) => { e.cat = ev.target.value; } },
+      h('label', { class: 'field' }, t(KIND_TEXT[kind].picker), h('select', { class: 'input', onchange: (ev) => { e.cat = ev.target.value; } },
         names.map((n) => h('option', { value: n, selected: n === e.cat ? 'selected' : null }, n)))),
       h('label', { class: 'field' }, t('note'), h('input', { class: 'input', type: 'text', value: e.note, maxlength: '120', oninput: (ev) => { e.note = ev.target.value; } })),
       h('button', { type: 'button', class: 'btn', onclick: () => saveEdit() }, t('saveChanges')),
