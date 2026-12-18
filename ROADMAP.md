@@ -25,6 +25,7 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 - [ ] **Monthly limits per group.** A limit per group (for example Храна 400 €) in a new column in Категории. Месец shows "320 of 400 €", and saving warns when an entry pushes a group over its limit.
 - [ ] **Cost per car.** ML vs Тойота this year: fuel, repairs, insurance, and cost per month. The car is already saved with every car expense.
 - [ ] **Tap a group in Месец to see its entries.** Opens Последни filtered to that group.
+- [ ] **Tap a source in Месец to see its income.** Tapping a source in Приходи по източници opens Последни on Приходи, filtered to that source and month.
 - [ ] **Biggest expenses this month.** The top 5, to see what made the month expensive.
 - [ ] **Investments over the year.** Deposits per month and the yearly total, read from Инвестиции.
 - [ ] **Net worth view.** Read-only, from the Имущество tab.
@@ -43,6 +44,7 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 
 - [ ] **Unusual amount warning.** "1 240 € for Храна? That's 20× the usual." Catches a missing comma before it reaches the sheet.
 - [ ] **Editing income and deposits on the phone.** Today only expenses can be edited or deleted in Последни.
+  *Spec agreed (2026-12-18):* [docs/specs/edit-income-deposits.md](docs/specs/edit-income-deposits.md), with a Разходи | Приходи | Инвестиции switch on Последни.
 - [ ] **Sheet layout check.** Before writing, check the columns are where the app expects; if someone moved one in the sheet, stop with a clear message instead of writing to the wrong place.
 
 ### Using it together
