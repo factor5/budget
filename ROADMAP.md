@@ -8,6 +8,8 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 
 ### Foundation
 
+- [ ] **Local database and sync by changes (sheet).** The phone keeps everything in IndexedDB and syncs with the sheet in batches, sending and fetching only what changed, behind one clean data layer: faster to open and refresh, easier to extend. Needs a stable id (and probably a "changed at" stamp) on every row, so it ties into sheet format v2. Notes and open questions: [docs/ideas/local-database-sync.md](docs/ideas/local-database-sync.md).
+
 - [ ] **Cloud function backend (server).** A small cloud function (for example Cloudflare Workers) instead of or next to Apps Script: faster, and needed for push notifications and outside APIs. Means keeping Google refresh tokens and financial data on a server the author maintains.
 
 ### Faster entry
