@@ -5,6 +5,8 @@ description: Build and sharpen a project's domain model. Use when discussing cod
 
 # Domain Modeling
 
+Adapted from Matt Pocock's `domain-modeling` skill (https://github.com/mattpocock/skills, `skills/engineering/domain-modeling`), MIT License, Copyright (c) 2026 Matt Pocock.
+
 Actively build and sharpen the project's domain model as you design. This is the *active* discipline: challenging terms, inventing edge-case scenarios, and writing the glossary and decisions down the moment they crystallise. (Merely *reading* `GLOSSARY.md` for vocabulary is not this skill: that's a one-line habit any skill can do. This skill is for when you're changing the model, not just consuming it.)
 
 ## File structure
@@ -37,25 +39,27 @@ If a `GLOSSARY-MAP.md` exists at the root, the repo has multiple contexts. The m
 │       └── docs/adr/
 ```
 
+**In this repo:** one context, so one `GLOSSARY.md` at the root and ADRs in `docs/adr/`; neither exists yet. The app's words are Bulgarian on screen and in the sheet (sheet tabs Записи, Приходи, Инвестиции, Категории, Баланс; app tabs Нов, Последни, Отчет with its Месец and Година sides, Настройки). Write the glossary in English, with each term's Bulgarian name as the app or the sheet shows it, e.g. `**Entry** (Запис)`. Until the glossary has a term, the README ("How it uses your sheet") and `docs/specs/` are where the language lives: challenge against those. Category, car and source names are the author's own data, not glossary terms. Glossary and ADR changes are docs: commit them on the task branch as `docs: …`; they need no version bump.
+
 Create files lazily: only when you have something to write. If no `GLOSSARY.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed.
 
 ## During the session
 
 ### Challenge against the glossary
 
-When the user uses a term that conflicts with the existing language in `GLOSSARY.md`, call it out immediately. "Your glossary defines 'cancellation' as X, but you seem to mean Y. Which is it?"
+When the author uses a term that conflicts with the existing language in `GLOSSARY.md`, call it out immediately. "Your glossary defines 'cancellation' as X, but you seem to mean Y. Which is it?"
 
 ### Sharpen fuzzy language
 
-When the user uses vague or overloaded terms, propose a precise canonical term. "You're saying 'account': do you mean the Customer or the User? Those are different things."
+When the author uses vague or overloaded terms, propose a precise canonical term. "You're saying 'account': do you mean the Customer or the User? Those are different things."
 
 ### Discuss concrete scenarios
 
-When domain relationships are being discussed, stress-test them with specific scenarios. Invent scenarios that probe edge cases and force the user to be precise about the boundaries between concepts.
+When domain relationships are being discussed, stress-test them with specific scenarios. Invent scenarios that probe edge cases and force the author to be precise about the boundaries between concepts.
 
 ### Cross-reference with code
 
-When the user states how something works, check whether the code agrees. If you find a contradiction, surface it: "Your code cancels entire Orders, but you just said partial cancellation is possible. Which is right?"
+When the author states how something works, check whether the code (`app.js`, `backend.js`, `report-calc.js`, `apps-script/`) and `tests/support/budget.js`, which mirrors the sheet's layout, agree. If you find a contradiction, surface it: "Your code cancels entire Orders, but you just said partial cancellation is possible. Which is right?"
 
 ### Update GLOSSARY.md inline
 
