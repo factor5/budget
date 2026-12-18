@@ -245,12 +245,20 @@
       [1650, 1500, 1900, 1650, 1750, 1800, 2300, 1950, 1600, 1700, 1850, 2400].forEach((total, i) => {
         seed.push(...spread(y - 1, i + 1, total, i === 6 ? 500 : 0));
         income.push({ date: day(y - 1, i + 1, 1), amount: 5200, cat: 'Свилен заплата', note: '' });
+        income.push({ date: day(y - 1, i + 1, 2), amount: 3000, cat: 'Деси заплата', note: '' });
+        if (i === 2 || i === 11) income.push({ date: day(y - 1, i + 1, 20), amount: 1500, cat: 'бонуси', note: '' });
       });
+      income.push({ date: day(y - 1, 12, 24), amount: 400, cat: 'подаръци', note: '' });
       // The earlier months of this year, then the last two months in detail.
       const made = [1580, 1720, 1690, 1800, 1610, 1950, 2100, 1700, 1640, 1720, 1660];
       for (let mm = 1; mm < prev; mm++) seed.push(...spread(y, mm, made[mm - 1], mm === 2 ? 420 : 0));
       seed.push(...recent);
-      for (let mm = 1; mm <= m; mm++) income.push({ date: d(mm, 1), amount: 5407, cat: 'Свилен заплата', note: '' });
+      // Both salaries every month, except Деси's in February (so Месец shows a missing salary), and two bonuses.
+      for (let mm = 1; mm <= m; mm++) {
+        income.push({ date: d(mm, 1), amount: 5407, cat: 'Свилен заплата', note: '' });
+        if (mm !== 2) income.push({ date: d(mm, 1), amount: 3200, cat: 'Деси заплата', note: '' });
+        if (mm === 3 || mm === 6) income.push({ date: d(mm, 1), amount: mm === 3 ? 1800 : 2000, cat: 'бонуси', note: '' });
+      }
       // Oldest first, as in the real file.
       seed.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
       this.entries = seed.map((s, i) => ({ row: i + 2, date: s[0], amount: s[1], cat: s[2], car: s[3] || '', oneOff: !!s[4], note: s[5] || '' }));
