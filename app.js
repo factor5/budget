@@ -859,27 +859,31 @@
     if (orig.car && !carNames.includes(orig.car)) carNames.push(orig.car);
     const catSel = h('select', { class: 'input', 'aria-label': t('category'), onchange: (ev) => { e.cat = ev.target.value; if (!isCarCat(e.cat)) e.car = ''; renderEdit(); } },
       catNames.map((n) => h('option', { value: n, selected: n === e.cat ? 'selected' : null }, n)));
-    const body = [
+    const fields = [h('label', { class: 'field' }, t('category'), catSel)];
+    if (isCarCat(e.cat)) {
+      fields.push(h('label', { class: 'field' }, t('car'), h('select', { class: 'input', onchange: (ev) => { e.car = ev.target.value; } },
+        h('option', { value: '' }, '—'), carNames.map((c) => h('option', { value: c, selected: c === e.car ? 'selected' : null }, c)))));
+    }
+    fields.push(h('label', { class: 'setting', style: 'padding:4px 0;border:0' }, h('span', { class: 'mid' }, h('span', { class: 't' }, t('oneOff'))),
+      h('input', { type: 'checkbox', checked: e.oneOff, onchange: (ev) => { e.oneOff = ev.target.checked; } })));
+    openSheet(editSheetBody(fields));
+  }
+  // The edit sheet for every kind: amount and date, the kind's own fields, the note, and Save / Cancel / Delete.
+  function editSheetBody(fields) {
+    const e = S.editing;
+    return [
       h('div', { class: 'grab' }),
       h('h2', { text: t('editEntry') }),
       h('div', { class: 'grid2' },
         h('label', { class: 'field' }, t('amountEur'), h('input', { class: 'input', type: 'text', inputmode: 'decimal', value: Number(e.amount).toFixed(2).replace('.', dec()), oninput: (ev) => { e.amount = parseAmount(ev.target.value); } })),
         h('label', { class: 'field' }, t('date'), h('input', { class: 'input', type: 'date', value: e.date, max: todayIso(), onchange: (ev) => { e.date = ev.target.value || e.date; }, onclick: (ev) => openPicker(ev.target) }))),
-      h('label', { class: 'field' }, t('category'), catSel),
-    ];
-    if (isCarCat(e.cat)) {
-      body.push(h('label', { class: 'field' }, t('car'), h('select', { class: 'input', onchange: (ev) => { e.car = ev.target.value; } },
-        h('option', { value: '' }, '—'), carNames.map((c) => h('option', { value: c, selected: c === e.car ? 'selected' : null }, c)))));
-    }
-    body.push(
-      h('label', { class: 'setting', style: 'padding:4px 0;border:0' }, h('span', { class: 'mid' }, h('span', { class: 't' }, t('oneOff'))),
-        h('input', { type: 'checkbox', checked: e.oneOff, onchange: (ev) => { e.oneOff = ev.target.checked; } })),
+      ...fields,
       h('label', { class: 'field' }, t('note'), h('input', { class: 'input', type: 'text', value: e.note, maxlength: '120', oninput: (ev) => { e.note = ev.target.value; } })),
       h('button', { type: 'button', class: 'btn', onclick: () => saveEdit() }, t('saveChanges')),
       h('div', { class: 'grid2' },
         h('button', { type: 'button', class: 'btn secondary', onclick: closeSheet }, t('cancel')),
-        h('button', { type: 'button', class: 'btn danger', onclick: deleteEdit }, S.confirmDelete ? t('sure') : t('del'))));
-    openSheet(body);
+        h('button', { type: 'button', class: 'btn danger', onclick: deleteEdit }, S.confirmDelete ? t('sure') : t('del'))),
+    ];
   }
   // Income or a deposit: amount, date, source (or type) and note. The kind itself can't be changed.
   function renderEditOther() {
@@ -887,20 +891,8 @@
     // Every name Категории lists for this kind, plus the entry's own if it's no longer there: saving never changes it.
     const names = kindNames(kind).slice();
     if (orig.cat && !names.includes(orig.cat)) names.push(orig.cat);
-    openSheet([
-      h('div', { class: 'grab' }),
-      h('h2', { text: t('editEntry') }),
-      h('div', { class: 'grid2' },
-        h('label', { class: 'field' }, t('amountEur'), h('input', { class: 'input', type: 'text', inputmode: 'decimal', value: Number(e.amount).toFixed(2).replace('.', dec()), oninput: (ev) => { e.amount = parseAmount(ev.target.value); } })),
-        h('label', { class: 'field' }, t('date'), h('input', { class: 'input', type: 'date', value: e.date, max: todayIso(), onchange: (ev) => { e.date = ev.target.value || e.date; }, onclick: (ev) => openPicker(ev.target) }))),
-      h('label', { class: 'field' }, t(KIND_TEXT[kind].picker), h('select', { class: 'input', onchange: (ev) => { e.cat = ev.target.value; } },
-        names.map((n) => h('option', { value: n, selected: n === e.cat ? 'selected' : null }, n)))),
-      h('label', { class: 'field' }, t('note'), h('input', { class: 'input', type: 'text', value: e.note, maxlength: '120', oninput: (ev) => { e.note = ev.target.value; } })),
-      h('button', { type: 'button', class: 'btn', onclick: () => saveEdit() }, t('saveChanges')),
-      h('div', { class: 'grid2' },
-        h('button', { type: 'button', class: 'btn secondary', onclick: closeSheet }, t('cancel')),
-        h('button', { type: 'button', class: 'btn danger', onclick: deleteEdit }, S.confirmDelete ? t('sure') : t('del'))),
-    ]);
+    openSheet(editSheetBody([h('label', { class: 'field' }, t(KIND_TEXT[kind].picker), h('select', { class: 'input', onchange: (ev) => { e.cat = ev.target.value; } },
+      names.map((n) => h('option', { value: n, selected: n === e.cat ? 'selected' : null }, n))))]));
   }
   // olderOk: the date was moved to an earlier year and the question answered.
   async function saveEdit(olderOk) {
