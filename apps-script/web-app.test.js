@@ -100,7 +100,8 @@ function setup(data) {
   const env = { book: b, props, cache: cache(), lock: b.lock, hash: sha256, isoOfDate: () => assert.fail('no Date cells here') };
   Object.defineProperty(env, 'today', { get: () => today.iso });
   const key = 'k-' + Math.random().toString(36).slice(2);
-  WebApp.addPhone(props, 'iPhone', key, sha256(key), '2026-03-01');
+  WebApp.addPhone(props, 'iPhone', sha256(key));
+  props.setProperty('used:' + sha256(key), '2026-03-01');
   const call = (req) => WebApp.handle(env, JSON.stringify(Object.assign({ key }, req)));
   return { b, props, env, key, call, today, tab: (n) => b.tabs[n] };
 }
@@ -137,12 +138,24 @@ test('keys are kept only as their SHA-256 hash, with the phone name and the day 
 
 test('adding and removing phones: each has its own key, removing one leaves the other working', () => {
   const { props, env, key, call } = setup();
-  WebApp.addPhone(props, 'Android на Деси', 'second-key', sha256('second-key'), '');
+  WebApp.addPhone(props, 'Android на Деси', sha256('second-key'));
   assert.deepEqual(WebApp.listPhones(props).map((p) => p.name), ['Android на Деси', 'iPhone']);
   WebApp.removePhone(props, sha256(key));
   assert.deepEqual(call({ op: 'hello' }), { ok: false, code: 'bad-key' });
   assert.deepEqual(WebApp.handle(env, JSON.stringify({ key: 'second-key', op: 'hello' })).ok, true);
-  assert.deepEqual(WebApp.listPhones(props).map((p) => p.name), ['Android на Деси']);
+  assert.deepEqual(WebApp.listPhones(props), [{ id: sha256('second-key'), name: 'Android на Деси', lastUsed: '2026-03-18' }]);
+  assert.equal(props.getProperty('used:' + sha256(key)), null, 'nothing of the removed phone is left');
+});
+
+test('a phone removed while its call is being answered stays removed', () => {
+  const { props, key, call } = setup();
+  const realGet = props.getProperty;
+  // Премахни телефон runs between the key check and noting the day.
+  props.getProperty = (k) => { const v = realGet(k); if (k === 'phone:' + sha256(key)) WebApp.removePhone(props, sha256(key)); return v; };
+  call({ op: 'hello' });
+  props.getProperty = realGet;
+  assert.deepEqual(WebApp.listPhones(props), []);
+  assert.deepEqual(call({ op: 'hello' }), { ok: false, code: 'bad-key' });
 });
 
 test('a new key is long and random', () => {
@@ -327,6 +340,13 @@ test('a repeated id answers with the earlier result and writes once, for 6 hours
   assert.deepEqual(call(del), { ok: true, row: 2 });
   assert.deepEqual(call(del), { ok: true, row: 2 });
   assert.equal(tab('Записи').getLastRow(), 3, 'one row deleted');
+});
+
+test('a write that is done but cannot be remembered still answers with its row', () => {
+  const { call, tab, env } = setup(MARCH);
+  env.cache.put = () => { throw new Error('cache full'); };
+  assert.deepEqual(call({ op: 'append', id: 'op-1', kind: 'expense', entry: EXP }), { ok: true, row: 4 });
+  assert.equal(tab('Записи').getLastRow(), 4);
 });
 
 test('a write that fails answers error, remembers nothing and lets the lock go', () => {
