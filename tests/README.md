@@ -33,6 +33,7 @@ to step through what the browser showed.
 | `setup.spec.js` | a script in a yearly file (the old layout): nothing is sent there |
 | `add-entries.spec.js` | expenses, cars, one-off, dates, income, deposits, keypad, quick categories |
 | `recent.spec.js` | the Recent list, month and category filters, editing and deleting (shown at once, sent behind) |
+| `recent-income.spec.js` | Recent's Expenses \| Income \| Deposits switch (remembered, set by saving on New), the income and deposit lists, filters and subtitle, editing and deleting them |
 | `search.spec.js` | search on Recent: note and car, several words, with the month and category filters, keyboard and focus, drawing 200 at a time |
 | `month.spec.js` | Report → Month, calculated from the entries: the statement, every group, unknown categories, the average, waiting entries, the self-check against Баланс, errors, income by source |
 | `year-view.spec.js` | Report → Year: bars per month, the average of finished months, last year's file (its own entries, read once and kept) and marks, offline, the Spending \| Income switch and income by source |
