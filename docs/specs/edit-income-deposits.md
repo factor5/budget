@@ -25,7 +25,7 @@ This feature gives income and deposits the same edit and delete that expenses ha
 - Laid out like the expense list: waiting entries first, then the sheet's, newest first, grouped by day with each day's
   total; the same paging ("Покажи още") and the same limit when no filter is on.
 - **Each row:** a letter badge with the source's (or type's) first letter on **one fixed colour per kind** (green for
-  income, the investment colour for deposits; sources have no groups to colour by), the source or type name, under it
+  income, an indigo of its own for deposits; sources have no groups to colour by), the source or type name, under it
   the note (or **Без бележка**), and the amount. **Income amounts are green with a plus sign** (`+5 000,00 €`).
   Deposits show their amount plain.
 - **Filters:** the month picker is the same. The second picker lists the sources (on Приходи) or the types (on
@@ -76,12 +76,12 @@ The same rules as expenses:
 | Key use | bg | en |
 |---|---|---|
 | Switch | Разходи \| Приходи \| Инвестиции | Expenses \| Income \| Deposits |
-| Second picker label | Източник / Вид | Source / Type |
+| Second picker label | Източник / Тип | Source / Type |
 | Search placeholder on Приходи and Инвестиции | Търси в бележките | Search notes |
-| Edit sheet field | Източник / Вид | Source / Type |
+| Edit sheet field | Източник / Тип | Source / Type |
 | Hint under the list (all sides) | Докоснете запис, за да го промените или изтриете. | Tap an entry to change or delete it. |
 
-Everything else reuses today's texts. Source and type names come from the sheet and are not translated.
+**Тип** is the Инвестиции column's own header (Категории's **Вид** column is something else). Everything else reuses today's texts. Source and type names come from the sheet and are not translated.
 
 ## Tests
 
