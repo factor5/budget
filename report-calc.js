@@ -46,7 +46,18 @@ const ReportCalc = (function () {
     });
   }
 
-  return { UNKNOWN, yearOfIso, calcYear };
+  // Each source's income in a year's months 1 to upTo (docs/specs/income-report.md): a Map of name ('' for none) to sum.
+  function sourceTotals(income, year, upTo) {
+    const out = new Map();
+    income.forEach((e) => {
+      if (yearOfIso(e.date) !== year || monthOfIso(e.date) > upTo) return;
+      const s = e.cat ? String(e.cat) : '';
+      out.set(s, (out.get(s) || 0) + e.amount);
+    });
+    return out;
+  }
+
+  return { UNKNOWN, yearOfIso, calcYear, sourceTotals };
 })();
 // Node (the script's tests) reads it with require().
 if (typeof module !== 'undefined' && module.exports) module.exports = ReportCalc;

@@ -143,3 +143,95 @@ test('the demo shows the year with last year from the same sample file', async (
   expect(y.bars).toHaveLength(3);
   expect(y.compare).toMatch(/^Last year, same months: /);
 });
+
+// Income on Year (docs/specs/income-report.md): a Spending | Income switch on the chart card.
+const INCOME = [
+  ...['01', '02', '03'].map((m) => ({ date: '2026-' + m + '-01', amount: 5000, source: 'заплата' })),
+  { date: '2026-02-20', amount: 600, source: 'бонуси' },
+  ...Array.from({ length: 12 }, (_, i) => ({ date: day(2025, i), amount: 4800, source: 'заплата' })),
+  { date: '2025-02-20', amount: 600, source: 'бонус' }, // the same thing under last year's name
+  { date: '2025-12-20', amount: 300, source: 'подаръци' }, // after last year's same months
+];
+
+test.describe('income', () => {
+  test.use({ budgetOptions: { expenses: THIS_YEAR.expenses, income: INCOME } });
+
+  test('Income shows the year’s income, a bar per month, the average, last year’s marks and totals per source', async ({ phone }) => {
+    await phone.goTo('month');
+    await phone.showReport('Year');
+    expect(await phone.shownYearChart()).toBe('Spending');
+    await phone.showYearChart('Income');
+    const y = await phone.yearIncome();
+    expect(y.heading).toBe('Income 2026');
+    expect(y.upTo).toBe('to Mar 18');
+    expect(y.total).toBe(15600);
+    expect(y.bars).toEqual([
+      { month: 'January', income: 5000, lastYear: 4800 },
+      { month: 'February', income: 5600, lastYear: 5400 },
+      { month: 'March', income: 5000, lastYear: 4800 },
+    ]);
+    expect(y.average).toBe(5300); // (5000 + 5600) / 2; March doesn't count yet
+    // January and February: 10 600 € against 10 200 €, and more income is green.
+    expect(y.compare).toBe('Last year, same months: 10,200 € · +4%');
+    expect(y.compareColour).toBe('green');
+    // Names are matched exactly: бонус (last year) and бонуси (this year) are two rows. подаръци came in December.
+    expect(y.sources).toEqual([
+      { source: 'заплата', total: 15000, lastYear: 9600, change: '+4%' },
+      { source: 'бонуси', total: 600 },
+      { source: 'бонус', total: 0, lastYear: 600, change: '−100%' },
+    ]);
+    expect(await phone.changeColour(phone.screen().getByRole('listitem').filter({ hasText: 'бонус' }).last())).toBe('red');
+  });
+
+  test('the Spending | Income choice stays within the session, and the app opens on Spending', async ({ phone }) => {
+    await phone.goTo('month');
+    await phone.showReport('Year');
+    await phone.showYearChart('Income');
+    await phone.goTo('new');
+    await phone.goTo('month');
+    expect(await phone.shownYearChart()).toBe('Income');
+    await phone.showReport('Month');
+    await phone.showReport('Year');
+    expect(await phone.shownYearChart()).toBe('Income');
+    await phone.reload();
+    await phone.goTo('month');
+    await phone.showReport('Year');
+    expect(await phone.shownYearChart()).toBe('Spending');
+    expect((await phone.yearSummary()).total).toBe(4900);
+  });
+
+  test('tapping an income bar opens that month', async ({ phone }) => {
+    await phone.goTo('month');
+    await phone.showReport('Year');
+    await phone.showYearChart('Income');
+    await phone.tapYearBar('February');
+    expect(await phone.shownMonth()).toBe('February');
+    expect((await phone.monthSummary()).income).toBe(5600);
+  });
+});
+
+test.describe('income lower than last year', () => {
+  test.use({ budgetOptions: { income: [
+    { date: '2026-01-01', amount: 4000, source: 'заплата' }, { date: '2026-02-01', amount: 4000, source: 'заплата' },
+    { date: '2025-01-01', amount: 5000, source: 'заплата' }, { date: '2025-02-01', amount: 5000, source: 'заплата' },
+  ] } });
+  test('is red', async ({ phone }) => {
+    await phone.goTo('month');
+    await phone.showReport('Year');
+    await phone.showYearChart('Income');
+    const y = await phone.yearIncome();
+    expect(y.compare).toBe('Last year, same months: 10,000 € · −20%');
+    expect(y.compareColour).toBe('red');
+    expect(y.sources).toEqual([{ source: 'заплата', total: 8000, lastYear: 10000, change: '−20%' }]);
+  });
+});
+
+test('income without last year’s entries has no marks, no comparison and no last-year figures', async ({ phone }) => {
+  await phone.goTo('month');
+  await phone.showReport('Year');
+  await phone.showYearChart('Income');
+  const y = await phone.yearIncome();
+  expect(y.bars).toEqual([{ month: 'January', income: 5000 }, { month: 'February', income: 5000 }, { month: 'March', income: 5000 }]);
+  expect(y.compare).toBe('');
+  expect(y.sources).toEqual([{ source: 'заплата', total: 15000 }]);
+});
