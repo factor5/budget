@@ -176,11 +176,10 @@ test.describe('income', () => {
     expect(y.compareColour).toBe('green');
     // Names are matched exactly: бонус (last year) and бонуси (this year) are two rows. подаръци came in December.
     expect(y.sources).toEqual([
-      { source: 'заплата', total: 15000, lastYear: 9600, change: '+4%' },
+      { source: 'заплата', total: 15000, lastYear: 9600, change: '+4%', colour: 'green' },
       { source: 'бонуси', total: 600 },
-      { source: 'бонус', total: 0, lastYear: 600, change: '−100%' },
+      { source: 'бонус', total: 0, lastYear: 600, change: '−100%', colour: 'red' },
     ]);
-    expect(await phone.changeColour(phone.screen().getByRole('listitem').filter({ hasText: 'бонус' }).last())).toBe('red');
   });
 
   test('the Spending | Income choice stays within the session, and the app opens on Spending', async ({ phone }) => {
@@ -222,7 +221,7 @@ test.describe('income lower than last year', () => {
     const y = await phone.yearIncome();
     expect(y.compare).toBe('Last year, same months: 10,000 € · −20%');
     expect(y.compareColour).toBe('red');
-    expect(y.sources).toEqual([{ source: 'заплата', total: 8000, lastYear: 10000, change: '−20%' }]);
+    expect(y.sources).toEqual([{ source: 'заплата', total: 8000, lastYear: 10000, change: '−20%', colour: 'red' }]);
   });
 });
 
