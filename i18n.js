@@ -58,7 +58,7 @@
       toDate: 'до днес', wholeMonth: 'целия месец', loading: 'Зареждане…',
       monthNeedsNet: 'Нужен е интернет, за да се покаже месецът.', tryAgain: 'Опитай пак', statement: 'Сметка на месеца',
       incomeL: 'Приходи', spendL: 'Разходи', regular: 'редовни', oneOffs: 'еднократни', left: 'Остават',
-      keptPct: '{p}% от приходите', investedN: 'вложени {sum}', byGroup: 'Разходи по групи', avgMonth: 'средно на месец', avg: 'средно',
+      keptPct: '{p}% от приходите', investedN: 'вложени {sum}', byGroup: 'Разходи по групи', byIncomeSource: 'Приходи по източници', noSource: 'Без източник', avgMonth: 'средно на месец', avg: 'средно',
       fromEntries: 'Изчислено от записите в таблицата и чакащите на телефона.',
       // settings
       language: 'Език', theme: 'Тема', themeAuto: 'Автоматично', themeLight: 'Светла', themeDark: 'Тъмна', themeHint: '„Автоматично“ следва настройката на телефона.', writesTo: 'Записва в „Записи“, „Приходи“ и „Инвестиции“.',
@@ -127,7 +127,7 @@
       toDate: 'to date', wholeMonth: 'whole month', loading: 'Loading…',
       monthNeedsNet: 'The month needs internet to load.', tryAgain: 'Try again', statement: 'Month summary',
       incomeL: 'Income', spendL: 'Spending', regular: 'regular', oneOffs: 'one-off', left: 'Left',
-      keptPct: '{p}% of income', investedN: 'invested {sum}', byGroup: 'Spending by group', avgMonth: 'monthly average', avg: 'average',
+      keptPct: '{p}% of income', investedN: 'invested {sum}', byGroup: 'Spending by group', byIncomeSource: 'Income by source', noSource: 'No source', avgMonth: 'monthly average', avg: 'average',
       fromEntries: 'Calculated from the entries in the sheet and those waiting on the phone.',
       language: 'Language', theme: 'Theme', themeAuto: 'Automatic', themeLight: 'Light', themeDark: 'Dark', themeHint: '"Automatic" follows your phone\'s setting.', writesTo: 'Writes to the Записи, Приходи and Инвестиции tabs.',
       exitDemo: 'Exit demo', appVersion: 'Version {n}', categories: 'Categories', catsFrom: '{n} from the Категории tab', refresh: 'Refresh', refreshed: 'Refreshed.',

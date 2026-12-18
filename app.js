@@ -986,18 +986,28 @@
       h('div', { class: 'st-rule' }),
       h('div', { class: 'st-row total' }, h('span', null, t('left')), h('span', { class: d.left < 0 ? 'neg' : 'pos' }, money0(d.left))),
       foot ? h('div', { class: 'small muted' }, foot) : null));
-    const max = Math.max(1, ...d.groups.map((g) => Math.max(g.amount, g.avg || 0)));
     const groups = d.groups.slice().sort((a, b) => b.amount - a.amount);
     const name = (g) => (g.name === UNKNOWN ? t('unknownGroup') : I.group(g.name));
-    wrap.append(h('section', { class: 'card' },
-      h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline' }, h('h2', { text: t('byGroup') }),
-        d.groups.some((g) => g.avg != null) ? h('span', { class: 'tiny muted', style: 'display:flex;align-items:center;gap:6px' }, h('span', { 'aria-hidden': 'true', style: 'width:2px;height:12px;background:var(--ink)' }), t('avgMonth')) : null),
-      groups.map((g) => h('div', { class: 'bar-row' },
+    wrap.append(barCard(t('byGroup'), groups, name, true));
+    // Приходи по източници (docs/specs/income-report.md): largest first; at 0 the higher average first. No "over" colour.
+    if (d.sources.length) {
+      const sources = d.sources.slice().sort((a, b) => b.amount - a.amount || (b.avg || 0) - (a.avg || 0));
+      wrap.append(barCard(t('byIncomeSource'), sources, (x) => x.name || t('noSource'), false));
+    }
+  }
+
+  // A card of bars with their average marks: Разходи по групи, Приходи по източници.
+  function barCard(title, rows, name, over) {
+    const max = Math.max(1, ...rows.map((g) => Math.max(g.amount, g.avg || 0)));
+    return h('section', { class: 'card', 'aria-label': title },
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline' }, h('h2', { text: title }),
+        rows.some((g) => g.avg != null) ? h('span', { class: 'tiny muted', style: 'display:flex;align-items:center;gap:6px' }, h('span', { 'aria-hidden': 'true', style: 'width:2px;height:12px;background:var(--ink)' }), t('avgMonth')) : null),
+      rows.map((g) => h('div', { class: 'bar-row' },
         h('div', { class: 'bar-top' }, h('span', { style: 'font-weight:500' }, name(g)),
           h('span', null, h('b', { style: 'font-weight:600' }, money0(g.amount)), g.avg != null ? h('span', { class: 'muted' }, ' / ' + money0(g.avg)) : null)),
         h('div', { class: 'bar', role: 'img', 'aria-label': name(g) + ': ' + money0(g.amount) + (g.avg != null ? ', ' + t('avg') + ' ' + money0(g.avg) : '') },
-          h('div', { class: 'fill' + (g.avg != null && g.amount > g.avg ? ' over' : ''), style: 'width:' + Math.max(g.amount > 0 ? 1.5 : 0, g.amount / max * 100).toFixed(1) + '%' }),
-          g.avg != null ? h('div', { class: 'mark', style: 'left:' + Math.min(99.5, g.avg / max * 100).toFixed(1) + '%' }) : null)))));
+          h('div', { class: 'fill' + (over && g.avg != null && g.amount > g.avg ? ' over' : ''), style: 'width:' + Math.max(g.amount > 0 ? 1.5 : 0, g.amount / max * 100).toFixed(1) + '%' }),
+          g.avg != null ? h('div', { class: 'mark', style: 'left:' + Math.min(99.5, g.avg / max * 100).toFixed(1) + '%' }) : null))));
   }
 
   // Година: a bar per month (regular, one-off on top), the average of finished months, last year's month as a mark.

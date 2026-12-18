@@ -473,7 +473,7 @@ class Phone {
     const after = (label) => { const i = lines.indexOf(label); return i < 0 ? undefined : parseMoney(lines[i + 1]); };
     const footnote = lines.find((l) => /% of income|invested/.test(l)) || '';
     const groups = [];
-    for (const bar of await this.screen().getByRole('img').all()) {
+    for (const bar of await this.screen().getByRole('region', { name: 'Spending by group' }).getByRole('img').all()) {
       const label = await bar.getAttribute('aria-label'); // "Food: 380 €, average 400 €", or "Food: 380 €" before any month is finished
       const m = /^(.*?): (.*?€)(?:, average (.*€))?$/.exec(label);
       groups.push({ group: m[1], amount: parseMoney(m[2]), average: m[3] ? parseMoney(m[3]) : null });
@@ -482,6 +482,19 @@ class Phone {
       income: after('Income'), spending: Math.abs(after('Spending')), regular: after('regular'), oneOff: after('one-off'), left: after('Left'),
       footnote, groups,
     };
+  }
+
+  /** Month's Income by source card: one row per source as its bar's label says, or null when the card isn't shown. */
+  async incomeBySource() {
+    const card = this.screen().getByRole('region', { name: 'Income by source' });
+    if (!(await card.count())) return null;
+    const out = [];
+    for (const bar of await card.getByRole('img').all()) {
+      const label = await bar.getAttribute('aria-label'); // "заплата: 5,407 €, average 4,500 €"
+      const m = /^(.*?): (.*?€)(?:, average (.*€))?$/.exec(label);
+      out.push({ source: m[1], amount: parseMoney(m[2]), average: m[3] ? parseMoney(m[3]) : null });
+    }
+    return out;
   }
 
   async monthPeriod() { return (await this.screen().getByText(/^(to date|whole month)$/).textContent()).trim(); }
