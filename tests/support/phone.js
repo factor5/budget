@@ -362,18 +362,22 @@ class Phone {
     return out;
   }
 
-  /** Recent's switch: 'Expenses', 'Income' or 'Deposits'. */
-  recentSwitch() { return this.screen().getByRole('group', { name: 'Entries to show' }); }
+  /** Recent's switch: 'Expenses', 'Income' or 'Deposits' (in Bulgarian 'Разходи', 'Приходи', 'Инвестиции'). */
+  recentSwitch() { return this.screen().getByRole('group', { name: /^(Entries to show|Записи за показване)$/ }); }
   async showRecent(side) {
     await this.goTo('recent');
     await this.recentSwitch().getByRole('button', { name: side, exact: true }).click();
     await expect(this.recentSwitch().getByRole('button', { name: side, exact: true })).toHaveAttribute('aria-pressed', 'true');
   }
-  /** The side Recent shows: 'Expenses', 'Income' or 'Deposits'. */
+  /** The side Recent shows, as its button says. */
   async recentSide() { return (await this.recentSwitch().getByRole('button', { pressed: true }).textContent()).trim(); }
 
   /** Recent's second picker: Category on Expenses, Source on Income, Type on Deposits. */
-  recentPicker() { return this.screen().getByRole('combobox', { name: /^(Category|Source|Type)$/ }); }
+  recentPicker() { return this.screen().getByRole('combobox', { name: /^(Category|Source|Type|Категория|Източник|Тип)$/ }); }
+  /** What the second picker is called: 'Source', 'Тип', … */
+  async recentPickerName() { return this.recentPicker().getAttribute('aria-label'); }
+  /** The switch's buttons, in order. */
+  async recentSides() { return (await this.recentSwitch().getByRole('button').allTextContents()).map((s) => s.trim()); }
   async filterRecent({ month, category, source, type } = {}) {
     if (month !== undefined) await this.screen().getByRole('combobox', { name: 'Month' }).selectOption({ label: month });
     if (category !== undefined) await this.screen().getByRole('combobox', { name: 'Category' }).selectOption({ label: category || 'All' });

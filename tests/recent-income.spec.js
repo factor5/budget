@@ -175,11 +175,11 @@ test('a source no longer in Категории is kept when the entry is saved',
 test('in Bulgarian the switch, the picker and the search say so', async ({ phone }) => {
   await phone.setLanguage('Български');
   await phone.goTo('recent');
-  const sw = phone.screen().getByRole('group', { name: 'Записи за показване' });
-  await expect(sw.getByRole('button')).toHaveText(['Разходи', 'Приходи', 'Инвестиции']);
-  await sw.getByRole('button', { name: 'Приходи' }).click();
-  await expect(phone.screen().getByRole('combobox', { name: 'Източник' })).toBeVisible();
+  expect(await phone.recentSides()).toEqual(['Разходи', 'Приходи', 'Инвестиции']);
+  expect(await phone.recentPickerName()).toBe('Категория');
+  await phone.showRecent('Приходи');
+  expect(await phone.recentPickerName()).toBe('Източник');
   await expect(phone.searchBox()).toHaveAttribute('placeholder', 'Търси в бележките');
-  await sw.getByRole('button', { name: 'Инвестиции' }).click();
-  await expect(phone.screen().getByRole('combobox', { name: 'Тип' })).toBeVisible();
+  await phone.showRecent('Инвестиции');
+  expect(await phone.recentPickerName()).toBe('Тип');
 });
