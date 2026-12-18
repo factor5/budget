@@ -178,12 +178,20 @@ test.describe('changing an entry', () => {
     google.beforeNextWrite(() => new Promise((r) => { release = r; })); // the script is slow to answer
     expect(await phone.editEntry({ category: 'храна' }, { amount: '41' }, { waitUntilSent: false })).toBe('Entry updated.');
     await expect(phone.entryRow({ category: 'храна', amount: 41 })).toBeVisible();
-    await expect(phone.statusBadge()).toHaveText('Sending…');
+    expect(await phone.sending()).toBe(true);
+    await expect(phone.statusBadge()).toHaveText('1 waiting'); // until the script confirms
     expect(budget.expenses().find((e) => e.category === 'храна').amount).toBe(40);
     await expect.poll(() => typeof release).toBe('function');
     release();
     await phone.waitUntilSynced();
     expect(budget.expenses().find((e) => e.category === 'храна').amount).toBe(41);
+  });
+
+  test('an error in the sheet’s script is shown as it words it, and the change keeps waiting', async ({ phone, google, budget }) => {
+    google.failNextRequest('The caller does not have permission');
+    expect(await phone.editEntry({ category: 'храна' }, { amount: '41' })).toBe('The caller does not have permission');
+    expect(budget.expenses().find((e) => e.category === 'храна').amount).toBe(40);
+    await expect(phone.statusBadge()).toHaveText('1 waiting');
   });
 
   test('a delete shows at once and is sent behind', async ({ phone, google, budget }) => {

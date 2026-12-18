@@ -121,7 +121,8 @@
     entries: store.get(K('cache.entries'), []),
     income: store.get(K('cache.income'), []),
     invest: store.get(K('cache.invest'), []),
-    queue: store.get(K('queue'), []),
+    // Entries left waiting by versions before edits joined the queue have no op: they are new entries.
+    queue: store.get(K('queue'), []).map((q) => (q.op ? q : Object.assign({ op: 'append' }, q))),
     settings: Object.assign({ quick: true, modes: true, haptics: true }, store.get(K('settings'), {})),
     month: new Date().getMonth() + 1,
     report: 'month', // Отчет: 'month' or 'year'
@@ -140,8 +141,10 @@
   };
   const saveQueue = () => store.set(K('queue'), S.queue);
   // The queue holds new entries ('append') and changes to entries in the sheet ('update', 'remove'), in the order
-  // they were made. Entries left waiting by versions before edits joined the queue have no op: they are new entries.
-  const isAdd = (q) => (q.op || 'append') === 'append';
+  // they were made.
+  const isAdd = (q) => q.op === 'append';
+  // Where the phone keeps each kind of entry: S.entries, S.income or S.invest (and their cache.* copies).
+  const listOf = (kind) => (kind === 'expense' ? 'entries' : kind);
   const queuedAdds = (kind) => S.queue.filter((q) => isAdd(q) && q.kind === kind);
   // Kept by earlier versions (before Отчет was calculated from the entries, and last year's own file); nothing reads them.
   ['cache.balance', 'cache.lastYear', 'cache.lastYearEntries'].forEach((k) => store.del(K(k)));
@@ -284,7 +287,7 @@
         }
         if (isAdd(q)) {
           sentRows[q.id] = row;
-          (q.kind === 'expense' ? S.entries : q.kind === 'income' ? S.income : S.invest).push(Object.assign({ row }, q.entry));
+          S[listOf(q.kind)].push(Object.assign({ row }, q.entry));
         }
         S.queue.shift(); saveQueue(); sent++;
       }
@@ -379,6 +382,8 @@
   function renderSync() {
     const b = $('#sync');
     b.replaceChildren(); b.className = 'sync'; b.hidden = false; b.onclick = null;
+    // While changes are on their way to the script the badge is busy; the waiting count shows until it confirms them.
+    if (flushing) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
     if (demo) { b.append(svg(ICON.spark), t('demo')); b.classList.add('off'); return; }
     if (!backend.hasSheet) { b.hidden = true; return; }
     // The script refused the key: everything stays on the phone until a working key is entered in Настройки → Връзка.
@@ -387,14 +392,15 @@
       b.onclick = () => { closeSheet(); S.view = 'settings'; render(); window.scrollTo(0, 0); };
       return;
     }
-    if (flushing) { b.append(svg(ICON.refresh), t('sending')); return; }
     if (S.queue.length) {
       b.classList.add('warn');
-      b.append(svg(ICON.clock), t(S.queue.length === 1 ? 'waiting1' : 'waitingN', { n: S.queue.length }));
+      b.append(svg(flushing ? ICON.refresh : ICON.clock), t(S.queue.length === 1 ? 'waiting1' : 'waitingN', { n: S.queue.length }));
+      if (flushing) return;
       b.onclick = async () => { const n = await flush(); if (n) toast(t('sentN', { n })); };
       return;
     }
     if (!navigator.onLine) { b.classList.add('off'); b.append(svg(ICON.wifiOff), t('offline')); return; }
+    if (flushing) { b.append(svg(ICON.refresh), t('sending')); return; }
     b.append(svg(ICON.check), t('synced'));
     b.onclick = () => refresh();
   }
@@ -578,7 +584,7 @@
         if (row == null) throw new Error('not sent here');
         const r = await backend.send({ id: uid(), op: 'remove', kind: op.kind, orig: Object.assign({ row }, op.entry) });
         // Take it out of what the phone keeps too (Отчет counts income and deposits as well), rows below move up.
-        const list = op.kind === 'expense' ? 'entries' : op.kind;
+        const list = listOf(op.kind);
         const at = typeof r === 'number' && r > 0 ? r : row, e = op.entry;
         const i = S[list].findIndex((x) => x.row === at && x.date === e.date && x.amount === e.amount && x.cat === e.cat);
         if (i >= 0) S[list].splice(i, 1);

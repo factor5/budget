@@ -61,15 +61,12 @@ test.describe('connecting', () => {
     const phone = await newPhone({ connect: false });
     const script = google.script(budget);
     google.stopAnswering();
-    const f = phone.connectionFields();
-    await f.url.fill(script.url);
-    await f.key.fill(script.addPhone('iPhone'));
-    await f.connect.click();
+    await phone.startConnecting(script.url, script.addPhone('iPhone'));
     await expect.poll(() => google.apiCalls('script hello').length).toBe(1);
     await phone.laterBy(19 * 1000);
-    await expect(phone.screen().getByRole('alert')).toHaveCount(0);
+    await expect(phone.connectError()).toHaveCount(0);
     await phone.laterBy(2 * 1000);
-    await expect(phone.screen().getByRole('alert')).toHaveText('No internet.');
+    await expect(phone.connectError()).toHaveText('No internet.');
     google.answerAgain();
   });
 
@@ -98,7 +95,7 @@ test.describe('disconnecting', () => {
     await expect(phone.connectionCard()).toContainText('Connected to “budget all years”.');
     await phone.disconnect();
     await expect(phone.disconnectQuestion()).toHaveText(/^2 waiting to be sent\. Disconnect anyway\?/);
-    await phone.disconnectQuestion().getByRole('button', { name: 'Disconnect' }).click();
+    await phone.answerDisconnectQuestion('disconnect');
     await expect(phone.connectionFields().url).toBeVisible();
 
     await phone.goOnline();

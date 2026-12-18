@@ -62,11 +62,32 @@ class Phone {
 
   /** Types the link and key and taps Connect. Returns what the app says: "Connected to “…”." or why it couldn't. */
   async tryConnect(url, key) {
+    await this.startConnecting(url, key);
+    let said = '';
+    await expect.poll(async () => {
+      said = (await this.messagesSinceConnecting()).find((t) => /^(Connected to|Свързано с) /.test(t)) ||
+        ((await this.connectError().count()) ? (await this.connectError().first().textContent()).trim() : '');
+      return said;
+    }).not.toBe('');
+    return said;
+  }
+
+  /** Types the link and key and taps Connect, without waiting for the script's answer. */
+  async startConnecting(url, key) {
     const f = this.connectionFields();
     await f.url.fill(url);
     await f.key.fill(key);
     await this.dismissToast();
-    // "Connected to …" can be replaced at once by a message from the first read, so every message is noted as it shows.
+    await this.noteMessages();
+    await f.connect.click();
+  }
+
+  /** Why connecting failed, under the fields ("The key is wrong or has been removed.", "No internet."…). */
+  connectError() { return this.screen().getByRole('alert'); }
+
+  /** From now on, every message the app shows is noted (one can replace another at once, e.g. "Connected to …" by
+   *  an error from the first read). */
+  async noteMessages() {
     await this.page.evaluate(() => {
       const el = document.getElementById('toast');
       if (window.__toastSeen) window.__toastSeen.disconnect();
@@ -74,16 +95,8 @@ class Phone {
       window.__toastSeen = new MutationObserver(() => { const t = el.hidden ? '' : el.textContent.trim(); if (t) window.__toasts.push(t); });
       window.__toastSeen.observe(el, { childList: true, subtree: true, characterData: true, attributes: true });
     });
-    await f.connect.click();
-    const alert = this.screen().getByRole('alert');
-    let said = '';
-    await expect.poll(async () => {
-      said = (await this.page.evaluate(() => window.__toasts.find((t) => /^(Connected to|Свързано с) /.test(t)))) ||
-        ((await alert.count()) ? (await alert.first().textContent()).trim() : '');
-      return said;
-    }).not.toBe('');
-    return said;
   }
+  async messagesSinceConnecting() { return this.page.evaluate(() => window.__toasts || []); }
 
   /** The link and key fields with their Connect button, wherever they show. */
   connectionFields() {
@@ -102,12 +115,15 @@ class Phone {
   async disconnect(answer) {
     await this.goTo('settings');
     await this.connectionCard().getByRole('button', { name: 'Disconnect' }).click();
-    if (answer) {
-      const q = this.disconnectQuestion();
-      await expect(q).toBeVisible();
-      await q.getByRole('button', { name: answer === 'disconnect' ? 'Disconnect' : 'Cancel' }).click();
-      await expect(q).toBeHidden();
-    }
+    if (answer) await this.answerDisconnectQuestion(answer);
+  }
+
+  /** Answers "N waiting to be sent. Disconnect anyway?": 'disconnect' or 'cancel'. */
+  async answerDisconnectQuestion(answer) {
+    const q = this.disconnectQuestion();
+    await expect(q).toBeVisible();
+    await q.getByRole('button', { name: answer === 'disconnect' ? 'Disconnect' : 'Cancel' }).click();
+    await expect(q).toBeHidden();
   }
 
   /** "2 waiting to be sent. Disconnect anyway?" */
@@ -124,13 +140,15 @@ class Phone {
   async title() { return (await this.page.getByRole('heading', { level: 1 }).textContent()).trim(); }
   async subtitle() { return (await this.page.getByRole('banner').locator('span').last().textContent()).trim(); }
 
-  /** The connection badge at the top right: 'Synced', 'Offline', '2 waiting', 'Sending…', 'No access', 'Demo'… */
+  /** The connection badge at the top right: 'Synced', 'Offline', '2 waiting', 'No access', 'Demo'… */
   statusBadge() { return this.page.getByRole('banner').getByRole('button'); }
   async status() { const b = this.statusBadge(); return (await b.isVisible()) ? (await b.textContent()).trim() : ''; }
   async tapStatus() { await this.statusBadge().click(); }
   async waitUntilSynced() { await expect(this.statusBadge()).toHaveText(/^(Synced|Синхронизирано)$/); }
+  /** Whether the phone is sending to the script right now (the badge is busy while its changes are on their way). */
+  async sending() { return (await this.statusBadge().getAttribute('aria-busy')) === 'true'; }
   /** Waits until what the phone is sending to the script has been answered (or has failed and waits). */
-  async waitUntilSent() { await expect(this.statusBadge()).not.toHaveText(/^(Sending…|Изпращане…)$/); }
+  async waitUntilSent() { await expect(this.statusBadge()).not.toHaveAttribute('aria-busy', 'true'); }
 
   toast() { return this.page.getByRole('status', { includeHidden: true }); }
   async expectToast(text) { await expect(this.toast()).toContainText(text); }
@@ -524,6 +542,8 @@ class Phone {
 
   /** The message shown instead of the screens while the script is in a yearly file, with its Connection button. */
   oldLayoutMessage() { return this.screen().getByRole('alert').filter({ hasText: 'This is a yearly file (the old layout).' }); }
+  /** Taps Connection on that message: it opens Settings. */
+  async openConnectionFromOldLayoutMessage() { await this.oldLayoutMessage().getByRole('button', { name: 'Connection' }).click(); }
 
   /** The "This is for 2025. Save it?" question before saving a date in an earlier year. */
   olderYearQuestion() { return this.page.getByRole('dialog').filter({ hasText: /This is for \d{4}\. Save it\?/ }); }
