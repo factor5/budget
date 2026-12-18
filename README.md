@@ -116,7 +116,7 @@ Planned features and what's already done are in [ROADMAP.md](ROADMAP.md). Agreed
 | `manifest.webmanifest`, `sw.js`, `icons/` | what makes it installable and work offline |
 | `theme.js`, `i18n.js` | light/dark theme, and the Bulgarian and English texts |
 | `tests/`, `package.json`, `playwright.config.js` | automated tests, for when you change the app (not needed on the phone) |
-| `apps-script/` | the email report's Apps Script, pasted into the sheet's script editor ([setup](apps-script/README.md)) |
+| `apps-script/` | the sheet's Apps Script (the email report, and the web app the next version of the app talks to), pasted into the sheet's script editor ([setup](apps-script/README.md)) |
 | `tools/` | `check.sh` (every check and test), `bump.js` (raise the app version) |
 | `CLAUDE.md`, `AGENTS.md`, `.claude/` | rules, hooks and skills for AI agents |
 
