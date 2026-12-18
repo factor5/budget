@@ -181,7 +181,12 @@
       };
     }
 
-    async loadEntries() { return parseEntries((await this.request({ op: 'loadEntries', kind: 'expense' }, true)).rows || []); }
+    // One kind of entry, every year: 'expense' (Записи), 'income' (Приходи) or 'invest' (Инвестиции).
+    async loadEntries(kind) {
+      const k = kind || 'expense';
+      const rows = (await this.request({ op: 'loadEntries', kind: k }, true)).rows || [];
+      return k === 'expense' ? parseEntries(rows) : parseOther(rows);
+    }
 
     // A change from the waiting queue: { id, op: 'append' | 'update' | 'remove', kind, entry, orig }. The script
     // remembers the id for 6 hours, so sending it again after a lost answer doesn't write twice. Resolves to its row.
@@ -275,7 +280,10 @@
         investTypes: ['Акции/Фондове', 'Земя', 'Злато', 'Кеш'],
       };
     }
-    async loadEntries() { await this.wait(); return this.entries.map((e) => Object.assign({}, e)); }
+    async loadEntries(kind) {
+      await this.wait();
+      return (kind === 'income' ? this.income : kind === 'invest' ? this.invest : this.entries).map((e) => Object.assign({}, e));
+    }
     async loadAll(opts) {
       const lists = await this.loadLists();
       const copy = (xs) => xs.map((e) => Object.assign({}, e));
