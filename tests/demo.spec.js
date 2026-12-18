@@ -1,7 +1,7 @@
-// Demo mode (?demo=1): sample data to try the app, never touching Google.
+// Demo mode (?demo=1): sample data to try the app, never calling the sheet's script.
 const { test, expect } = require('./support/fixtures');
 
-test('the demo works fully with sample data and never contacts Google', async ({ newPhone, google }) => {
+test('the demo works fully with sample data and never calls the sheet’s script', async ({ newPhone, google }) => {
   const phone = await newPhone({ demo: true });
   await expect(phone.statusBadge()).toHaveText('Demo');
 
@@ -19,7 +19,6 @@ test('the demo works fully with sample data and never contacts Google', async ({
   await phone.addDeposit({ amount: 50, type: 'Злато' });
 
   expect(google.apiCalls()).toEqual([]);
-  expect(google.signIns).toEqual([]);
 });
 
 test('entries in the demo can be changed and deleted', async ({ newPhone }) => {

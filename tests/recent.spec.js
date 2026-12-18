@@ -173,16 +173,28 @@ test.describe('changing an entry', () => {
     ]);
   });
 
-  test('changing and deleting need internet', async ({ phone, budget }) => {
-    const before = budget.expenses();
-    await phone.goTo('recent');
-    await phone.goOffline();
-    await phone.openEntry({ category: 'храна' });
-    await expect(phone.editSheet()).toContainText('Editing and deleting need internet.');
-    await phone.closeSheet();
-    expect(await phone.editEntry({ category: 'храна' }, { amount: '41' })).toBe('No internet.');
-    await phone.closeSheet();
-    expect(await phone.deleteEntry({ category: 'храна' })).toBe('No internet.');
-    expect(budget.expenses()).toEqual(before);
+  test('a change shows at once and is sent behind', async ({ phone, google, budget }) => {
+    let release;
+    google.beforeNextWrite(() => new Promise((r) => { release = r; })); // the script is slow to answer
+    expect(await phone.editEntry({ category: 'храна' }, { amount: '41' }, { waitUntilSent: false })).toBe('Entry updated.');
+    await expect(phone.entryRow({ category: 'храна', amount: 41 })).toBeVisible();
+    await expect(phone.statusBadge()).toHaveText('Sending…');
+    expect(budget.expenses().find((e) => e.category === 'храна').amount).toBe(40);
+    await expect.poll(() => typeof release).toBe('function');
+    release();
+    await phone.waitUntilSynced();
+    expect(budget.expenses().find((e) => e.category === 'храна').amount).toBe(41);
+  });
+
+  test('a delete shows at once and is sent behind', async ({ phone, google, budget }) => {
+    let release;
+    google.beforeNextWrite(() => new Promise((r) => { release = r; }));
+    expect(await phone.deleteEntry({ category: 'храна' }, { waitUntilSent: false })).toBe('Entry deleted.');
+    await expect(phone.entryRow({ category: 'храна' })).toHaveCount(0);
+    expect(budget.expenses().some((e) => e.category === 'храна')).toBe(true);
+    await expect.poll(() => typeof release).toBe('function');
+    release();
+    await phone.waitUntilSynced();
+    expect(budget.expenses().some((e) => e.category === 'храна')).toBe(false);
   });
 });

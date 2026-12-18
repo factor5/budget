@@ -1,6 +1,7 @@
 # Spec: Renewing the sign-in on the first tap
 
 Status: agreed, 2026-12-06. Roadmap item: **Faster entry → Renew the sign-in on the first tap**.
+Replaced on 2026-12-18 by [apps-script-web-app.md](apps-script-web-app.md): the app no longer signs in to Google.
 
 ## Why
 

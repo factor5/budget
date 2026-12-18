@@ -1,7 +1,7 @@
 /* Разходи / Expenses: the app's screens and behaviour. */
 (function () {
   'use strict';
-  const { GoogleBackend, DemoBackend, store } = window.Backend;
+  const { ScriptBackend, DemoBackend, store, sameEntry } = window.Backend;
   const I = window.I18N; const t = I.t; const Theme = window.Theme;
 
   /* ---------- helpers ---------- */
@@ -38,7 +38,6 @@
     spark: '<path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4"/>',
     wifiOff: '<path d="M2 2l20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.8M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 10.7 5M12 20h.01"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>',
-    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     left: '<path d="M15 18l-6-6 6-6"/>',
     right: '<path d="M9 18l6-6-6-6"/>',
     lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
@@ -104,7 +103,7 @@
   /* ---------- state ---------- */
   const params = new URLSearchParams(location.search);
   const demo = params.has('demo');
-  const backend = demo ? new DemoBackend() : new GoogleBackend(window.APP_CONFIG);
+  const backend = demo ? new DemoBackend() : new ScriptBackend();
   const K = (k) => (demo ? 'demo.' : '') + k;
 
   const S = {
@@ -133,13 +132,17 @@
     oldLayout: store.get(K('oldLayout'), null), // the connected file is a yearly one: nothing is sent to it
     olderOk: null, // a date before this year that Save was confirmed for (asked once per chosen date)
     reportError: null,
-    reportBlocked: null, // 'offline' | 'signin': why the last read couldn't happen
-    busy: false,
+    reportBlocked: null, // 'offline' | 'noaccess': why the last read couldn't happen
+    connectForm: { url: '', key: '', error: '' }, // Настройки → Връзка as typed, kept when connecting fails
     editing: null,
     confirmDelete: false,
     installEvent: null,
   };
   const saveQueue = () => store.set(K('queue'), S.queue);
+  // The queue holds new entries ('append') and changes to entries in the sheet ('update', 'remove'), in the order
+  // they were made. Entries left waiting by versions before edits joined the queue have no op: they are new entries.
+  const isAdd = (q) => (q.op || 'append') === 'append';
+  const queuedAdds = (kind) => S.queue.filter((q) => isAdd(q) && q.kind === kind);
   // Kept by earlier versions (before Отчет was calculated from the entries, and last year's own file); nothing reads them.
   ['cache.balance', 'cache.lastYear', 'cache.lastYearEntries'].forEach((k) => store.del(K(k)));
   const thisYear = () => new Date().getFullYear();
@@ -196,14 +199,11 @@
   })();
 
   /* ---------- sync with the sheet ---------- */
-  async function ensureSignedIn() {
-    // Call first thing inside a tap handler: the sign-in window needs the tap.
-    if (backend.signedIn || !navigator.onLine) return true;
-    try { await backend.signIn(); return true; } catch (e) { toast(e.message); return false; }
-  }
+  // Every read and write goes to the sheet's script (docs/specs/apps-script-web-app.md). Saves, edits and deletes
+  // change what the phone shows at once and wait in the queue; the queue is sent behind, in order.
 
   // One read of the file at a time: a second call while it runs gets the same one (all years are a big read).
-  // A read of a file that's no longer the connected one is dropped. Resolves to how many waiting entries it sent.
+  // A read of a file that's no longer the connected one is dropped. Resolves to how many waiting changes it sent.
   let refreshRun = null;
   function refresh(opts) {
     const quiet = !!(opts && opts.quiet);
@@ -215,10 +215,10 @@
   }
   async function readSheet(run) {
     if (!backend.hasSheet) return 0;
-    if (!navigator.onLine || !backend.signedIn) { renderSync(); return 0; }
+    if (!navigator.onLine || !backend.ready) { renderSync(); return 0; }
     try {
       const d = await backend.loadAll({ balance: true });
-      if (backend.sheetId !== run.id) return 0; // another file was picked meanwhile
+      if (backend.sheetId !== run.id) return 0; // connected to another script meanwhile
       if (d.oldLayout) { markLayout(false); render(); return 0; }
       markLayout(true);
       keepSheet(d); staleReport();
@@ -228,7 +228,7 @@
     } catch (e) { if (backend.sheetId === run.id) handleError(e); return 0; }
   }
 
-  // Another sheet (or signed out): nothing from the old one may show under the new name.
+  // Another sheet (or disconnected): nothing from the old one may show under the new name.
   function forgetSheet() {
     S.entries = []; S.income = []; S.invest = []; S.lists = null; S.check = null;
     ['cache.entries', 'cache.lists', 'cache.income', 'cache.invest'].forEach((k) => store.del(K(k)));
@@ -236,39 +236,62 @@
   // What one read of the sheet brought: kept on the phone for offline use. Баланс came in the same read,
   // so the self-check is worked out again here (a fixed cause clears the note at once).
   function keepSheet(d) {
-    S.lists = d.lists; S.entries = d.entries; S.income = d.income; S.invest = d.invest;
+    S.lists = d.lists; S.entries = withWaitingChanges(d.entries); S.income = d.income; S.invest = d.invest;
     S.check = d.balance ? selfCheck(d) : null;
-    store.set(K('cache.lists'), d.lists); store.set(K('cache.entries'), d.entries);
+    store.set(K('cache.lists'), d.lists); store.set(K('cache.entries'), S.entries);
     store.set(K('cache.income'), d.income); store.set(K('cache.invest'), d.invest);
   }
+
+  // A waiting edit or delete of an expense, made on the phone's list at once: the row that holds the entry (its own,
+  // or the nearest holding the same entry, as the script finds it), changed or taken out with the rows below moving up.
+  function changeLocally(list, q) {
+    const o = q.orig;
+    let i = list.findIndex((x) => x.row === o.row && sameEntry(x, o));
+    if (i < 0) list.forEach((x, j) => { if (sameEntry(x, o) && (i < 0 || Math.abs(x.row - o.row) < Math.abs(list[i].row - o.row))) i = j; });
+    if (i < 0) return list;
+    const row = list[i].row;
+    if (q.op === 'update') { const out = list.slice(); out[i] = Object.assign({ row }, q.entry); return out; }
+    return list.filter((_, j) => j !== i).map((x) => (x.row > row ? Object.assign({}, x, { row: x.row - 1 }) : x));
+  }
+  // The sheet's expenses as read, with the edits and deletes still waiting on the phone.
+  const withWaitingChanges = (entries) => S.queue.filter((q) => !isAdd(q) && q.kind === 'expense').reduce(changeLocally, entries);
 
   let flushing = false, flushRun = null;
   // Where each sent entry went, by queue id, so Undo can find the row (this session only).
   const sentRows = {};
   function flush() {
-    if (flushRun) return flushRun; // already sending: it sends whatever is queued, including new entries
-    if (!S.queue.length || !navigator.onLine || !backend.signedIn || onOldLayout()) { renderSync(); return Promise.resolve(); }
-    // Not yet seen with the year cell (an app just updated): read the file first; it sends once the layout is right.
+    if (flushRun) return flushRun; // already sending: it sends whatever is queued, including new changes
+    if (!S.queue.length || !navigator.onLine || !backend.ready || onOldLayout()) { renderSync(); return Promise.resolve(0); }
+    // Not yet seen with the year cell (just connected, or an app just updated): read the file first; it sends once
+    // the layout is right.
     if (!layoutOk()) return refresh({ quiet: true });
     flushRun = sendQueue().finally(() => { flushRun = null; });
     return flushRun;
   }
   async function sendQueue() {
     flushing = true; renderSync();
-    let sent = 0;
+    let sent = 0, moved = false;
     try {
       while (S.queue.length) {
-        const op = S.queue[0];
-        const row = await backend.append(op.kind, op.entry);
-        sentRows[op.id] = row;
-        if (op.kind === 'expense') S.entries.push(Object.assign({ row }, op.entry));
-        else (op.kind === 'income' ? S.income : S.invest).push(Object.assign({ row }, op.entry));
+        const q = S.queue[0];
+        let row;
+        try { row = await backend.send(q); } catch (e) {
+          // Another phone changed or deleted the entry: this change is dropped and the list read again (below).
+          if (!(e.code === 'moved' && !isAdd(q))) throw e;
+          S.queue.shift(); saveQueue(); moved = true;
+          toast(e.message, 4000);
+          continue;
+        }
+        if (isAdd(q)) {
+          sentRows[q.id] = row;
+          (q.kind === 'expense' ? S.entries : q.kind === 'income' ? S.income : S.invest).push(Object.assign({ row }, q.entry));
+        }
         S.queue.shift(); saveQueue(); sent++;
       }
-    } catch (e) { handleError(e, true); }
+    } catch (e) { handleError(e); }
     flushing = false;
     store.set(K('cache.entries'), S.entries); store.set(K('cache.income'), S.income); store.set(K('cache.invest'), S.invest);
-    if (sent) reloadEntries();
+    if (sent || moved) reloadEntries();
     staleReport();
     renderSync(); renderSubtitle();
     if (S.view === 'recent' || S.view === 'month') renderMain();
@@ -277,17 +300,63 @@
 
   // Re-read the entries so row numbers match the sheet (others may have added or deleted rows).
   async function reloadEntries() {
-    if (demo || !backend.signedIn || !navigator.onLine) return;
+    if (demo || !backend.ready || !navigator.onLine) return;
     try {
-      S.entries = await backend.loadEntries(); store.set(K('cache.entries'), S.entries);
+      S.entries = withWaitingChanges(await backend.loadEntries()); store.set(K('cache.entries'), S.entries);
       renderSubtitle(); if (S.view === 'recent' && !S.editing) renderMain();
-    } catch (_) { /* next refresh will catch up */ }
+    } catch (e) { if (e && e.code === 'no-access') renderSync(); /* otherwise the next refresh catches up */ }
   }
 
-  function handleError(e, quiet) {
-    if (e && (e.code === 'offline' || e.code === 'needs-sign-in')) { renderSync(); return; }
-    if (!quiet || !(e && e.code)) toast((e && e.message) || t('somethingWrong'), 4000, { background: true });
+  // No internet or no access: the badge says so. Anything else (the script's own error) is shown as it words it.
+  function handleError(e) {
+    if (e && e.code === 'no-access') { renderSync(); if (S.view === 'settings') renderMain(); return; }
+    if (e && e.code === 'offline') { renderSync(); return; }
+    toast((e && e.message) || t('somethingWrong'), 4000, { background: true });
     renderSync();
+  }
+
+  // Настройки → Връзка and the first-start screen: the script's link and this phone's key.
+  async function connect() {
+    const f = S.connectForm;
+    f.error = ''; f.busy = true; renderMain();
+    try {
+      const name = await backend.connect(f.url, f.key);
+      S.connectForm = { url: '', key: '', error: '' };
+      toast(t('connectedTo', { name }));
+      staleReport(); render();
+      await refresh();
+    } catch (e) {
+      f.busy = false;
+      f.error = e.code === 'offline' ? t('noInternet') : e.message || t('somethingWrong');
+      renderMain();
+    }
+  }
+  // Forgets the link and key on this phone. Waiting changes stay for the next connection; with some, it asks first.
+  function disconnect() {
+    const go = () => { backend.disconnect(); forgetSheet(); staleReport(); S.connectForm = { url: '', key: '', error: '' }; render(); };
+    const n = S.queue.length;
+    if (!n) { go(); return; }
+    openSheet([
+      h('div', { class: 'grab' }),
+      h('h2', { text: t('disconnectAsk', { n }) }),
+      h('button', { type: 'button', class: 'btn danger', onclick: () => { closeSheet(); go(); } }, t('disconnect')),
+      h('button', { type: 'button', class: 'btn secondary', onclick: closeSheet }, t('cancel')),
+    ]);
+  }
+  // The two fields and Свържи. Shown until the script answers, and again when it refuses the key.
+  function connectFields() {
+    const f = S.connectForm;
+    if (!f.url && backend.url) f.url = backend.url;
+    const field = (label, k, attrs) => h('label', { class: 'field' }, label,
+      h('input', Object.assign({ class: 'input', type: 'text', value: f[k], autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+        oninput: (ev) => { f[k] = ev.target.value; } }, attrs)));
+    return [
+      field(t('scriptUrl'), 'url', { inputmode: 'url', placeholder: 'https://script.google.com/macros/s/…/exec' }),
+      field(t('scriptKey'), 'key', {}),
+      f.error ? h('p', { class: 'small', role: 'alert', style: 'margin:0;color:var(--neg)' }, f.error) : null,
+      h('p', { class: 'tiny muted', style: 'margin:0' }, t('connectHint')),
+      h('button', { type: 'button', class: 'btn', disabled: f.busy || null, onclick: connect }, t('connect')),
+    ];
   }
 
   /* ---------- header ---------- */
@@ -295,7 +364,7 @@
     const y = new Date().getFullYear();
     const pref = y + '-' + String(m).padStart(2, '0');
     const fromSheet = S.entries.filter((e) => e.date.startsWith(pref)).reduce((s, e) => s + e.amount, 0);
-    const queued = S.queue.filter((q) => q.kind === 'expense' && q.entry.date.startsWith(pref)).reduce((s, q) => s + q.entry.amount, 0);
+    const queued = queuedAdds('expense').filter((q) => q.entry.date.startsWith(pref)).reduce((s, q) => s + q.entry.amount, 0);
     return fromSheet + queued;
   }
   function renderSubtitle() {
@@ -311,20 +380,22 @@
     const b = $('#sync');
     b.replaceChildren(); b.className = 'sync'; b.hidden = false; b.onclick = null;
     if (demo) { b.append(svg(ICON.spark), t('demo')); b.classList.add('off'); return; }
-    if (!backend.configured || !backend.hasSheet) { b.hidden = true; return; }
+    if (!backend.hasSheet) { b.hidden = true; return; }
+    // The script refused the key: everything stays on the phone until a working key is entered in Настройки → Връзка.
+    if (backend.noAccess) {
+      b.classList.add('warn'); b.append(svg(ICON.lock), t('noAccess'));
+      b.onclick = () => { closeSheet(); S.view = 'settings'; render(); window.scrollTo(0, 0); };
+      return;
+    }
+    if (flushing) { b.append(svg(ICON.refresh), t('sending')); return; }
     if (S.queue.length) {
       b.classList.add('warn');
       b.append(svg(ICON.clock), t(S.queue.length === 1 ? 'waiting1' : 'waitingN', { n: S.queue.length }));
-      b.onclick = async () => { if (await ensureSignedIn()) { const n = await flush(); if (n) toast(t('sentN', { n })); } };
+      b.onclick = async () => { const n = await flush(); if (n) toast(t('sentN', { n })); };
       return;
     }
     if (!navigator.onLine) { b.classList.add('off'); b.append(svg(ICON.wifiOff), t('offline')); return; }
-    if (!backend.signedIn) {
-      b.classList.add('off'); b.append(svg(ICON.user), t('signIn'));
-      b.onclick = async () => { if (await ensureSignedIn()) refresh(); };
-      return;
-    }
-    b.append(svg(flushing ? ICON.refresh : ICON.check), flushing ? t('sending') : t('synced'));
+    b.append(svg(ICON.check), t('synced'));
     b.onclick = () => refresh();
   }
 
@@ -339,7 +410,7 @@
   }
   function renderMain() {
     const main = $('#main');
-    if (!demo && (!backend.configured || !backend.hasSheet) && S.view !== 'settings') { main.replaceChildren(onboarding()); return; }
+    if (!demo && !backend.hasSheet && S.view !== 'settings') { main.replaceChildren(onboarding()); $('#app').classList.remove('fit'); placeToast(); return; }
     if (onOldLayout() && S.view !== 'settings') { main.replaceChildren(oldLayoutCard()); $('#app').classList.remove('fit'); placeToast(); return; }
     const v = { add: viewAdd, recent: viewRecent, month: viewMonth, settings: viewSettings }[S.view];
     const typing = document.activeElement && document.activeElement.id === 'recent-search' ? document.activeElement : null;
@@ -350,46 +421,20 @@
     placeToast();
   }
 
+  // The first start (no connection yet): the link and key, as in Настройки → Връзка.
   function onboarding() {
-    if (!backend.configured) {
-      return h('div', { class: 'scroll' },
-        h('section', { class: 'card' },
-          h('h2', { text: t('almostReady') }),
-          h('p', { class: 'small muted', style: 'margin:0' }, t('notConfigured')),
-          h('a', { class: 'btn secondary', href: '?demo=1', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none' }, t('tryDemo')),
-        ));
-    }
     return h('div', { class: 'scroll' },
-      h('section', { class: 'card' },
-        h('h2', { text: t('connectSheet') }),
-        h('ol', { class: 'steps' },
-          h('li', null, t('stepSignIn')),
-          h('li', null, t('stepPick'))),
-        h('p', { class: 'tiny muted', style: 'margin:0' }, t('onlyPicked')),
-        h('button', { class: 'btn', type: 'button', onclick: chooseSheet }, t('signInPick')),
-      ));
+      h('section', { class: 'card' }, h('h2', { text: t('connectSheet') }), connectFields()));
   }
 
-  // The phone is still on a yearly file after the update: nothing is sent there; the waiting entries stay on the
-  // phone until the file for all years is picked.
+  // The script is in a yearly file (the old layout): nothing is sent there; the waiting changes stay on the phone
+  // until the script of the file for all years is connected.
   function oldLayoutCard() {
     return h('div', { class: 'scroll' },
       h('section', { class: 'card', role: 'alert' },
         h('p', { class: 'small', style: 'margin:0' }, t('oldLayout')),
         h('div', { class: 'tiny muted' }, backend.sheetName),
-        h('button', { class: 'btn', type: 'button', onclick: chooseSheet }, t('changeSheet'))));
-  }
-
-  async function chooseSheet() {
-    if (!navigator.onLine) { toast(t('noInternet')); return; }
-    try {
-      await backend.preload();
-      const s = await backend.pickSheet();
-      toast(t('connected', { name: s.name }));
-      forgetSheet(); markLayout(true); staleReport(); renderSubtitle();
-      await refresh();
-      render();
-    } catch (e) { if (e.message !== 'cancel') toast(e.message, 4500); }
+        h('button', { type: 'button', class: 'btn', onclick: () => { S.view = 'settings'; render(); window.scrollTo(0, 0); } }, t('connection'))));
   }
 
   /* ----- Нов ----- */
@@ -454,7 +499,7 @@
 
   function findDuplicate(date, amount, cat) {
     const same = (e) => e.date === date && Math.abs(e.amount - amount) < 0.005 && e.cat === cat;
-    return S.entries.some(same) || S.queue.some((q) => q.kind === 'expense' && same(q.entry));
+    return S.entries.some(same) || queuedAdds('expense').some((q) => same(q.entry));
   }
   function askDuplicate(amount) {
     openSheet([
@@ -482,7 +527,7 @@
   function updateSaveBtn() {
     const b = $('#save'); if (!b) return;
     b.textContent = saveLabel();
-    b.disabled = !S.cat || parseAmount(S.amount) <= 0 || S.busy;
+    b.disabled = !S.cat || parseAmount(S.amount) <= 0;
   }
 
   // opts.dupOk after "Save again" on the duplicate question.
@@ -496,7 +541,6 @@
       return;
     }
     if (S.mode === 'expense' && !(opts && opts.dupOk) && findDuplicate(S.date, amount, S.cat)) { askDuplicate(amount); return; }
-    if (!demo) await ensureSignedIn();
     const entry = { date: S.date, amount, cat: S.cat, note: (S.note || '').trim() };
     if (S.mode === 'expense') {
       entry.car = isCarCat(S.cat) ? S.car : '';
@@ -504,36 +548,35 @@
       if (entry.car) store.set(K('lastCar'), entry.car);
     }
     const label = money(amount) + ' · ' + S.cat + (entry.date !== todayIso() ? ' · ' + dayShort(entry.date) : '');
-    const op = { id: uid(), kind: S.mode, entry };
+    const op = { id: uid(), op: 'append', kind: S.mode, entry };
     S.queue.push(op); saveQueue();
     S.amount = '0'; S.note = ''; S.oneOff = false;
     if (!S.datePicked) { S.date = todayIso(); S.olderOk = null; }
     if (!S.keepCat) S.cat = null;
-    S.busy = true; renderMain(); renderSubtitle();
-    await flush();
-    S.busy = false; updateSaveBtn();
-    const waiting = S.queue.some((q) => q.id === op.id);
+    renderMain(); renderSubtitle();
+    // Confirmed at once; the entry is sent behind and the badge shows it waiting until the script has it.
+    // Without internet, or while the script can't be reached with this phone's key, the message says it waits.
     const action = { label: t('undo'), busyLabel: t('undoing'), run: () => undoSave(op, label) };
-    toast(t(waiting ? 'savedLocal' : 'saved', { label }), UNDO_MS, { action });
+    toast(t(canSend() ? 'saved' : 'savedLocal', { label }), UNDO_MS, { action });
+    flush();
   }
+  const canSend = () => demo || (navigator.onLine && backend.ready && !onOldLayout());
 
   /* ----- Undo after saving ----- */
   const UNDO_MS = 6000;
   const formEmpty = () => parseAmount(S.amount) <= 0 && !S.cat;
-  // Runs straight from the Undo tap, so the Google sign-in window may open.
   async function undoSave(op, label) {
     const inQueue = () => S.queue.some((q) => q.id === op.id);
     try {
-      if (!(inQueue() && !flushRun)) {
-        // Written, or being written right now: sign in first (needs the tap), then let the send finish.
-        if (!demo && !(await ensureSignedIn())) throw new Error('sign-in');
-        if (flushRun) await flushRun;
-      }
+      // Being written right now: let the send finish first.
+      if (inQueue() && flushRun) await flushRun;
       if (inQueue()) {
         S.queue = S.queue.filter((q) => q.id !== op.id); saveQueue();
       } else {
+        // Already in the sheet: the script takes it out straight away (not through the queue), or Undo says it couldn't.
         const row = sentRows[op.id];
-        const r = await backend.remove(row, Object.assign({ row }, op.entry), op.kind);
+        if (row == null) throw new Error('not sent here');
+        const r = await backend.send({ id: uid(), op: 'remove', kind: op.kind, orig: Object.assign({ row }, op.entry) });
         // Take it out of what the phone keeps too (Отчет counts income and deposits as well), rows below move up.
         const list = op.kind === 'expense' ? 'entries' : op.kind;
         const at = typeof r === 'number' && r > 0 ? r : row, e = op.entry;
@@ -662,7 +705,7 @@
       wrap.append(h('div', { class: 'notice' }, svg(ICON.wifiOff, 20),
         h('div', null, h('div', { class: 't' }, t(S.queue.length === 1 ? 'pending1' : 'pendingN', { n: S.queue.length })),
           h('div', { class: 'd' }, t('pendingHint'))),
-        navigator.onLine ? h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;padding:0 12px', onclick: async () => { if (await ensureSignedIn()) flush(); } }, t('send')) : null));
+        navigator.onLine ? h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;padding:0 12px', onclick: () => flush() }, t('send')) : null));
     }
     const all = recentAll();
     // The month choices are this year's; search and the category filter cover every year.
@@ -704,7 +747,7 @@
   }
   // Waiting entries first, then the sheet's, newest first.
   function recentAll() {
-    return S.queue.filter((q) => q.kind === 'expense').map((q) => Object.assign({ pending: true }, q.entry))
+    return queuedAdds('expense').map((q) => Object.assign({ pending: true }, q.entry))
       .concat(S.entries.slice().sort((a, b) => (b.date === a.date ? b.row - a.row : b.date < a.date ? -1 : 1)));
   }
   // The list under the filters. Redrawn on its own while typing, so the search box keeps focus.
@@ -788,7 +831,6 @@
       h('div', { class: 'grid2' },
         h('button', { type: 'button', class: 'btn secondary', onclick: closeSheet }, t('cancel')),
         h('button', { type: 'button', class: 'btn danger', onclick: deleteEdit }, S.confirmDelete ? t('sure') : t('del'))));
-    if (!navigator.onLine) body.push(h('p', { class: 'tiny muted', style: 'margin:0' }, t('needsInternet')));
     openSheet(body);
   }
   // olderOk: the date was moved to an earlier year and the question answered.
@@ -803,24 +845,23 @@
       askOlderYear(e.date, () => { back(); saveEdit(true); }, back);
       return;
     }
-    if (!demo && !(await ensureSignedIn())) return;
-    try {
-      await backend.update(e.row, { date: e.date, amount: e.amount, cat: e.cat, car: e.car, oneOff: e.oneOff, note: e.note }, S.editingOrig);
-      const i = S.entries.findIndex((x) => x.row === e.row); if (i >= 0) S.entries[i] = Object.assign({}, e);
-      store.set(K('cache.entries'), S.entries); staleReport();
-      closeSheet(); toast(t('changed')); render(); reloadEntries();
-    } catch (err) { toast(err.code === 'offline' ? t('noInternet') : err.message, 4000); if (err.code === 'moved') { closeSheet(); reloadEntries(); } }
+    queueChange('update', { date: e.date, amount: e.amount, cat: e.cat, car: e.car || '', oneOff: !!e.oneOff, note: e.note || '' });
+    closeSheet(); toast(t('changed'));
   }
-  async function deleteEdit() {
+  function deleteEdit() {
     if (!S.confirmDelete) { S.confirmDelete = true; renderEdit(); return; }
-    if (!demo && !(await ensureSignedIn())) return;
-    const row = S.editing.row;
-    try {
-      await backend.remove(row, S.editingOrig);
-      S.entries = S.entries.filter((x) => x.row !== row).map((x) => (x.row > row ? Object.assign({}, x, { row: x.row - 1 }) : x));
-      store.set(K('cache.entries'), S.entries); staleReport();
-      closeSheet(); toast(t('deleted')); render(); reloadEntries();
-    } catch (err) { toast(err.code === 'offline' ? t('noInternet') : err.message, 4000); if (err.code === 'moved') { closeSheet(); reloadEntries(); } }
+    queueChange('remove');
+    closeSheet(); toast(t('deleted'));
+  }
+  // An edit or delete on Последни: shown at once, and sent behind in the queue after anything already waiting.
+  function queueChange(op, entry) {
+    const q = { id: uid(), op, kind: 'expense', orig: Object.assign({}, S.editingOrig) };
+    if (entry) q.entry = entry;
+    delete q.orig.pending;
+    S.queue.push(q); saveQueue();
+    S.entries = changeLocally(S.entries, q); store.set(K('cache.entries'), S.entries);
+    staleReport(); render();
+    flush();
   }
 
   /* ----- Отчет: Месец | Година ----- */
@@ -831,7 +872,7 @@
   const { UNKNOWN, calcYear } = ReportCalc;
   // The entries as the phone has them, every year: the sheet's plus the ones still waiting to be sent.
   function phoneData() {
-    const q = (k) => S.queue.filter((x) => x.kind === k).map((x) => x.entry);
+    const q = (k) => queuedAdds(k).map((x) => x.entry);
     return { entries: S.entries.concat(q('expense')), income: S.income.concat(q('income')), invest: S.invest.concat(q('invest')) };
   }
   // The first month and figure where the sheet's Баланс differs from the same entries counted by the app.
@@ -861,7 +902,7 @@
   function loadReport() {
     if (reportLoading) return reportLoading;
     if (!demo && !navigator.onLine) { S.reportBlocked = 'offline'; return null; }
-    if (!demo && !backend.signedIn) { S.reportBlocked = 'signin'; return null; }
+    if (!demo && !backend.ready) { S.reportBlocked = 'noaccess'; return null; }
     const gen = reportGen;
     reportLoading = (async () => {
       S.reportError = null;
@@ -869,7 +910,7 @@
       try { data = await backend.loadAll({ balance: true }); } catch (e) {
         if (gen !== reportGen) return; // something changed meanwhile: the next showing reads again
         if (e && e.code === 'offline') S.reportBlocked = 'offline';
-        else if (e && e.code === 'needs-sign-in') S.reportBlocked = 'signin';
+        else if (e && e.code === 'no-access') S.reportBlocked = 'noaccess';
         else S.reportError = (e && e.message) || t('somethingWrong');
         renderSync();
         return;
@@ -882,7 +923,7 @@
     })().finally(() => { reportLoading = null; renderSubtitle(); if (S.view === 'month') renderMain(); });
     return reportLoading;
   }
-  // After a failure, wait for the person (or reconnecting / signing in) instead of asking Google again at once.
+  // After a failure, wait for the person (or reconnecting) instead of asking the script again at once.
   const retry = () => h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;padding:0 14px', onclick: () => { staleReport(); renderMain(); } }, t('tryAgain'));
   const note = (text) => h('div', { class: 'notice', role: 'note' }, h('div', { class: 'd' }, text));
   // 1 240 €, or with cents when whole euros would hide the difference.
@@ -903,7 +944,7 @@
     // Nothing read from the sheet yet: there are no categories to group by.
     if (!S.lists) {
       const msg = S.reportError || (S.reportBlocked === 'offline' ? t(S.report === 'year' ? 'yearNeedsNet' : 'monthNeedsNet')
-        : S.reportBlocked === 'signin' ? t('tapSignIn') : t('loading'));
+        : S.reportBlocked === 'noaccess' ? t('badKey') : t('loading'));
       wrap.append(h('div', { class: 'empty' }, msg));
       if (S.reportError || S.reportBlocked) wrap.append(retry());
       return wrap;
@@ -1007,7 +1048,6 @@
   /* ----- Настройки ----- */
   function viewSettings() {
     const wrap = h('div', { class: 'scroll' });
-    if (!demo && !backend.configured) { wrap.append(onboarding()); return wrap; }
 
     const langBtn = (l, label) => h('button', { type: 'button', 'aria-pressed': String(I.lang === l), lang: l,
       onclick: () => { if (I.lang !== l) { I.setLang(l); render(); } } }, label);
@@ -1019,19 +1059,22 @@
       h('div', { class: 'seg', role: 'group', 'aria-label': t('language') }, langBtn('bg', 'Български'), langBtn('en', 'English')),
       h('p', { class: 'tiny muted', style: 'margin:0' }, t('dataNote'))));
 
-    const sheetCard = h('section', { class: 'card' }, h('span', { class: 'label', text: t('sheet') }));
-    if (backend.hasSheet) {
-      sheetCard.append(h('div', null, h('div', { style: 'font-size:15px;font-weight:600' }, backend.sheetName),
-        h('div', { class: 'tiny muted' }, t('writesTo'))));
+    // Връзка: the script the phone talks to. Connected: its file's name and Прекъсни връзката; otherwise (or when the
+    // script refused the key) the link and key fields.
+    const conn = h('section', { class: 'card', 'aria-label': t('connection') }, h('span', { class: 'label', text: t('connection') }));
+    if (demo) {
+      conn.append(h('div', { style: 'font-size:15px;font-weight:600' }, backend.sheetName),
+        h('a', { class: 'btn secondary', href: './', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none' }, t('exitDemo')));
+    } else if (backend.ready) {
+      conn.append(h('div', null, h('div', { style: 'font-size:15px;font-weight:600' }, t('connectedTo', { name: backend.sheetName })),
+          h('div', { class: 'tiny muted' }, t('writesTo'))),
+        h('button', { type: 'button', class: 'btn danger', onclick: disconnect }, t('disconnect')));
     } else {
-      sheetCard.append(h('p', { class: 'small muted', style: 'margin:0' }, t('noSheet')));
+      if (backend.noAccess) conn.append(h('p', { class: 'small', style: 'margin:0;color:var(--neg)' }, t('badKey')));
+      conn.append(...connectFields());
+      if (backend.hasSheet) conn.append(h('button', { type: 'button', class: 'btn danger', onclick: disconnect }, t('disconnect')));
     }
-    if (!demo) {
-      sheetCard.append(h('button', { type: 'button', class: 'btn secondary', onclick: chooseSheet }, backend.hasSheet ? t('changeSheet') : t('signInPick')));
-    } else {
-      sheetCard.append(h('a', { class: 'btn secondary', href: './', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none' }, t('exitDemo')));
-    }
-    wrap.append(sheetCard);
+    wrap.append(conn);
 
     const toggle = (key, title, desc) => h('label', { class: 'setting' },
       h('span', { class: 'mid' }, h('span', { class: 't' }, title), h('span', { class: 'tiny muted' }, desc)),
@@ -1039,15 +1082,14 @@
     wrap.append(h('section', { class: 'card', style: 'padding:4px 16px' },
       h('div', { class: 'setting' },
         h('span', { class: 'mid' }, h('span', { class: 't' }, t('categories')), h('span', { class: 'tiny muted' }, t('catsFrom', { n: activeCats().length }))),
-        h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;height:36px;padding:0 12px', onclick: async () => { if (demo || (await ensureSignedIn())) { await refresh(); toast(t('refreshed')); } } }, t('refresh'))),
+        h('button', { type: 'button', class: 'btn secondary', style: 'width:auto;height:36px;padding:0 12px', onclick: async () => { await refresh(); if (backend.ready && navigator.onLine) toast(t('refreshed')); } }, t('refresh'))),
       toggle('quick', t('quickT'), t('quickD')),
       toggle('modes', t('modesT'), t('modesD')),
       haptics.supported ? toggle('haptics', t('hapticsT'), t('hapticsD')) : null));
 
     wrap.append(h('section', { class: 'card' }, h('span', { class: 'label', text: t('security') }),
-      h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.lock, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secGoogle'))),
-      h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.refresh, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secOffline'))),
-      !demo && backend.hasSheet ? h('button', { type: 'button', class: 'btn danger', onclick: () => { backend.signOut(); forgetSheet(); markLayout(true); render(); toast(t('signedOut')); } }, t('signOut')) : null));
+      h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.lock, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secScript'))),
+      h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:flex-start' }, svg(ICON.refresh, 18), h('span', { class: 'small', style: 'color:var(--ink-2)' }, t('secOffline')))));
 
     const standalone = window.matchMedia('(display-mode: standalone)').matches;
     if (!standalone) {
@@ -1079,21 +1121,9 @@
   window.addEventListener('offline', renderSync);
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvent = e; if (S.view === 'settings') renderMain(); });
   document.addEventListener('visibilitychange', () => {
-    // Google's window hides the app while it's open: coming back from it isn't a return.
-    if (document.hidden) { if (backend.signingIn) renew.hiddenBySignIn = true; return; }
-    if (renew.hiddenBySignIn) renew.hiddenBySignIn = false; else renew.tried = false;
+    if (document.hidden) return;
     checkKeptDate(); renderSync(); refresh({ quiet: true });
   });
-  // Renew Google's hour on the first tap after opening or coming back, when under 10 minutes are left
-  // (docs/specs/renew-sign-in.md). The tap still does its own job; one try per return; offline taps wait.
-  const renew = { tried: false, hiddenBySignIn: false };
-  document.addEventListener('click', () => {
-    if (renew.tried || demo || !backend.configured || !backend.hasSheet || !backend.consented) return;
-    if (!navigator.onLine) return;
-    renew.tried = true;
-    if (!backend.renewDue) return;
-    backend.signIn({ renew: true }).then(() => { renderSync(); flush(); refresh({ quiet: true }); if (S.view === 'month') { staleReport(); renderMain(); } }, () => renderSync());
-  }, true);
   // Using the New screen keeps a chosen date (checked before the tap is handled).
   ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { if (S.view === 'add') { checkKeptDate(); touch(); } }, true));
   /* ---------- tap feedback (a short vibration on every button) ---------- */
@@ -1137,6 +1167,5 @@
   }
 
   render();
-  backend.preload().then(() => { renderSync(); }).catch(() => {});
   if (backend.hasSheet) refresh();
 })();

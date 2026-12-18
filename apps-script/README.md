@@ -92,8 +92,6 @@ though: every call must carry a **key**, and the script only answers keys it mad
 **Разходи** menu. The keys are kept in the script's own settings (Script Properties), only as a hash; no tab in the
 sheet changes.
 
-The app starts using it with its next version; until then nothing calls it.
-
 ### Setting it up (once)
 
 On a computer, in "budget all years" → **Extensions → Apps Script**, with the email report already there:
@@ -117,9 +115,6 @@ On a computer, in "budget all years" → **Extensions → Apps Script**, with th
 5. Reload the sheet. A **Разходи** menu appears next to **Help** (it can take a few seconds).
 
 ### A phone
-
-**Настройки → Връзка** comes with the app's next version, the one that talks to the script. Until then the app has no
-place for the link and the key: add the phone, keep its link and key, and paste them in once the app has Връзка.
 
 - **Разходи → Нов телефон.** Type a name you'll recognise, for example "iPhone на Светлин". A window shows the
   script's link and the phone's **key**, once: tap a box to select it, copy it to the phone (by mail to yourself,

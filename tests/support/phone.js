@@ -49,21 +49,72 @@ class Phone {
     await expect(this.tab('new')).toBeVisible();
   }
 
-  /** First run: sign in and pick the year's sheet in Google's file picker. */
-  async connect(sheetTitle) {
+  /* ---------- connecting to the sheet's script (first start, Settings → Connection) ---------- */
+
+  /** Types the script's link and this phone's key (from the sheet's Разходи → Нов телефон), taps Connect and waits
+   *  until the sheet is read. On the first-start screen, or in Settings → Connection. */
+  async connect(url, key) {
+    const message = await this.tryConnect(url, key);
     // Works in either language, so a phone can stay on the Bulgarian default.
-    await this.page.getByRole('button', { name: /^(Sign in and pick a sheet|Влез и избери таблица)$/ }).click();
-    await this.pickInGooglePicker(sheetTitle);
-    await expect(this.toast()).toHaveText(new RegExp('^(Connected|Свързано): ' + esc(sheetTitle) + '$'));
+    expect(message).toMatch(/^(Connected to “|Свързано с „).*(”|“)\.$/);
     await this.waitUntilSynced();
   }
 
-  async pickInGooglePicker(fileTitle) {
-    const picker = this.page.getByRole('dialog', { name: /^Google Picker/ });
-    await expect(picker).toBeVisible();
-    if (fileTitle == null) await picker.getByRole('button', { name: 'Cancel' }).click();
-    else await picker.getByRole('button', { name: fileTitle, exact: true }).click();
+  /** Types the link and key and taps Connect. Returns what the app says: "Connected to “…”." or why it couldn't. */
+  async tryConnect(url, key) {
+    const f = this.connectionFields();
+    await f.url.fill(url);
+    await f.key.fill(key);
+    await this.dismissToast();
+    // "Connected to …" can be replaced at once by a message from the first read, so every message is noted as it shows.
+    await this.page.evaluate(() => {
+      const el = document.getElementById('toast');
+      if (window.__toastSeen) window.__toastSeen.disconnect();
+      window.__toasts = [];
+      window.__toastSeen = new MutationObserver(() => { const t = el.hidden ? '' : el.textContent.trim(); if (t) window.__toasts.push(t); });
+      window.__toastSeen.observe(el, { childList: true, subtree: true, characterData: true, attributes: true });
+    });
+    await f.connect.click();
+    const alert = this.screen().getByRole('alert');
+    let said = '';
+    await expect.poll(async () => {
+      said = (await this.page.evaluate(() => window.__toasts.find((t) => /^(Connected to|Свързано с) /.test(t)))) ||
+        ((await alert.count()) ? (await alert.first().textContent()).trim() : '');
+      return said;
+    }).not.toBe('');
+    return said;
   }
+
+  /** The link and key fields with their Connect button, wherever they show. */
+  connectionFields() {
+    const s = this.screen();
+    return {
+      url: s.getByRole('textbox', { name: /^(Script link|Адрес на скрипта)$/ }),
+      key: s.getByRole('textbox', { name: /^(Key|Ключ)$/ }),
+      connect: s.getByRole('button', { name: /^(Connect|Свържи)$/ }),
+    };
+  }
+
+  /** Settings → Connection, as text. */
+  connectionCard() { return this.screen().getByRole('region', { name: /^(Connection|Връзка)$/ }); }
+
+  /** Settings → Connection → Disconnect. With changes waiting, answers the question: 'disconnect' or 'cancel'. */
+  async disconnect(answer) {
+    await this.goTo('settings');
+    await this.connectionCard().getByRole('button', { name: 'Disconnect' }).click();
+    if (answer) {
+      const q = this.disconnectQuestion();
+      await expect(q).toBeVisible();
+      await q.getByRole('button', { name: answer === 'disconnect' ? 'Disconnect' : 'Cancel' }).click();
+      await expect(q).toBeHidden();
+    }
+  }
+
+  /** "2 waiting to be sent. Disconnect anyway?" */
+  disconnectQuestion() { return this.page.getByRole('dialog').filter({ hasText: /waiting to be sent\. Disconnect anyway\?/ }); }
+
+  /** The phone's day ('yyyy-mm-dd' in Sofia), which the script notes as the day the key was last used. */
+  today() { return (this.now || new Date()).toLocaleDateString('sv-SE', { timeZone: 'Europe/Sofia' }); }
 
   /* ---------- navigation and header ---------- */
 
@@ -73,11 +124,13 @@ class Phone {
   async title() { return (await this.page.getByRole('heading', { level: 1 }).textContent()).trim(); }
   async subtitle() { return (await this.page.getByRole('banner').locator('span').last().textContent()).trim(); }
 
-  /** The connection badge at the top right: 'Synced', 'Offline', '2 waiting', 'Sign in', 'Demo'… */
+  /** The connection badge at the top right: 'Synced', 'Offline', '2 waiting', 'Sending…', 'No access', 'Demo'… */
   statusBadge() { return this.page.getByRole('banner').getByRole('button'); }
   async status() { const b = this.statusBadge(); return (await b.isVisible()) ? (await b.textContent()).trim() : ''; }
   async tapStatus() { await this.statusBadge().click(); }
   async waitUntilSynced() { await expect(this.statusBadge()).toHaveText(/^(Synced|Синхронизирано)$/); }
+  /** Waits until what the phone is sending to the script has been answered (or has failed and waits). */
+  async waitUntilSent() { await expect(this.statusBadge()).not.toHaveText(/^(Sending…|Изпращане…)$/); }
 
   toast() { return this.page.getByRole('status', { includeHidden: true }); }
   async expectToast(text) { await expect(this.toast()).toContainText(text); }
@@ -191,13 +244,16 @@ class Phone {
 
   saveButton() { return this.screen().getByRole('button', { name: /^(Save |Choose a category)/ }); }
 
-  /** Taps Save and returns how it went: 'saved' (in the sheet) or 'kept' (on the phone, waiting). */
+  /** Taps Save and returns what the message said at once: 'saved' (being sent) or 'kept' (offline or no access,
+   *  waiting on the phone). Returns once the script has answered the send (see the badge for whether it went). */
   async saveEntry() {
     await expect(this.saveButton()).toBeEnabled();
     await this.dismissToast();
     await this.saveButton().click();
     await expect(this.toast()).toHaveText(/^(Saved: |Kept on the phone: )/);
-    return (await this.toast().textContent()).startsWith('Saved') ? 'saved' : 'kept';
+    const said = (await this.toast().textContent()).startsWith('Saved') ? 'saved' : 'kept';
+    await this.waitUntilSent();
+    return said;
   }
 
   /* ---------- Catching up: the date line, Keep, duplicates ---------- */
@@ -343,8 +399,9 @@ class Phone {
     return { categories: await options('Category'), cars: await options('Car') };
   }
 
-  /** Changes an entry on Recent. Returns the message shown afterwards. */
-  async editEntry(which, changes) {
+  /** Changes an entry on Recent. Returns the message shown once the script has answered (with { waitUntilSent: false }:
+   *  the message shown at once). */
+  async editEntry(which, changes, { waitUntilSent = true } = {}) {
     await this.openEntry(which);
     const d = this.editSheet();
     if (changes.amount != null) await d.getByRole('textbox', { name: 'Amount (€)' }).fill(String(changes.amount));
@@ -355,16 +412,23 @@ class Phone {
     if (changes.note !== undefined) await d.getByRole('textbox', { name: 'Note' }).fill(changes.note);
     await this.dismissToast();
     await d.getByRole('button', { name: 'Save changes' }).click();
+    return waitUntilSent ? this.messageOnceSent() : this.nextToast();
+  }
+
+  /** The message after an edit or delete, once the script has answered it: "Entry updated." or why it wasn't. */
+  async messageOnceSent() {
+    await this.nextToast();
+    await this.waitUntilSent();
     return this.nextToast();
   }
 
-  /** Deletes an entry on Recent (Delete, then "Are you sure?"). Returns the message shown. */
-  async deleteEntry(which) {
+  /** Deletes an entry on Recent (Delete, then "Are you sure?"). Returns the message shown, as editEntry does. */
+  async deleteEntry(which, { waitUntilSent = true } = {}) {
     await this.openEntry(which);
     await this.editSheet().getByRole('button', { name: 'Delete' }).click();
     await this.dismissToast();
     await this.editSheet().getByRole('button', { name: 'Are you sure?' }).click();
-    return this.nextToast();
+    return waitUntilSent ? this.messageOnceSent() : this.nextToast();
   }
 
   /** Clears the current message so the next one can be read. */
@@ -442,24 +506,24 @@ class Phone {
   /* ---------- Settings ---------- */
 
   /**
-   * The phone was connected to this file by an app version from before one file held every year (a yearly file
-   * that version accepted), and the app has just been updated: as that version kept it, then the app opens again.
+   * The phone was set up by an app version that signed in with Google (before the script, with its Google sign-in, its
+   * file and the queue as that version kept them), and the app has just been updated: then the app opens again.
    */
-  async connectedBeforeUpdate(file) {
-    const sheet = { id: file.id, name: file.title, sheetIds: Object.fromEntries(file.s.tabs.map((t) => [t.title, t.sheetId])) };
-    // That version kept no layout marks.
-    await this.page.evaluate((v) => { localStorage.setItem('g.sheet', JSON.stringify(v)); localStorage.removeItem('layoutOk'); localStorage.removeItem('oldLayout'); }, sheet);
+  async signedInWithGoogleBeforeUpdate(file) {
+    await this.page.evaluate((sheet) => {
+      ['s.url', 's.key', 's.name', 's.noAccess', 'layoutOk', 'oldLayout'].forEach((k) => localStorage.removeItem(k));
+      localStorage.setItem('g.sheet', JSON.stringify(sheet));
+      localStorage.setItem('g.token', JSON.stringify({ value: 'old-token', exp: Date.now() + 3600e3 }));
+      localStorage.setItem('g.consented', 'true');
+      // That version's queue held only new entries, without an op.
+      const queue = JSON.parse(localStorage.getItem('queue') || '[]').map(({ id, kind, entry }) => ({ id, kind, entry }));
+      localStorage.setItem('queue', JSON.stringify(queue));
+    }, { id: file.id, name: file.title });
     await this.reload();
   }
 
-  /** The message shown instead of the screens while the phone is on a yearly file, with its Change sheet button. */
+  /** The message shown instead of the screens while the script is in a yearly file, with its Connection button. */
   oldLayoutMessage() { return this.screen().getByRole('alert').filter({ hasText: 'This is a yearly file (the old layout).' }); }
-
-  /** Taps Change sheet on the old-layout message and picks this file. */
-  async changeSheetFromOldLayoutMessage(fileTitle) {
-    await this.oldLayoutMessage().getByRole('button', { name: 'Change sheet' }).click();
-    await this.pickInGooglePicker(fileTitle);
-  }
 
   /** The "This is for 2025. Save it?" question before saving a date in an earlier year. */
   olderYearQuestion() { return this.page.getByRole('dialog').filter({ hasText: /This is for \d{4}\. Save it\?/ }); }
@@ -503,13 +567,6 @@ class Phone {
 
   /** What the app keeps on this phone (browser storage), by key: to check that signing out leaves nothing behind. */
   async keptOnPhone() { return this.page.evaluate(() => Object.keys(localStorage)); }
-
-  /** Settings → Change sheet, then pick it in Google's file picker. */
-  async changeSheet(fileTitle) {
-    await this.goTo('settings');
-    await this.screen().getByRole('button', { name: 'Change sheet' }).click();
-    await this.pickInGooglePicker(fileTitle);
-  }
 
   /** Report's error message when reading the sheet failed (shown with Try again). */
   reportError() { return this.screen().getByRole('alert'); }
@@ -555,7 +612,7 @@ class Phone {
   async goOffline() { this.offline = true; await this.context.setOffline(true); }
   async goOnline() { this.offline = false; await this.context.setOffline(false); }
 
-  /** Moves the phone's clock forward, e.g. past the one-hour Google sign-in. */
+  /** Moves the phone's clock forward, e.g. past the 20 seconds a read waits for the script. */
   async laterBy(ms) { this.now = new Date((this.now || Date.now()).valueOf() + ms); await this.page.clock.setFixedTime(this.now); }
 
   /** A tap on nothing in particular (the screen's title). */

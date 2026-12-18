@@ -2,11 +2,11 @@
 //
 //   test('…', async ({ phone, budget, google, newPhone }) => { … })
 //
-//   google   – the fake Google (Drive, sign-in, Sheets API) shared by all phones in the test
+//   google   – the fake Google (Drive, and the sheet's Apps Script web app on each file) shared by all phones
 //   budget   – "budget all years" in that Drive (tests/support/budget.js)
-//   phone    – the app opened on a phone, signed in and connected to the budget
+//   phone    – the app opened on a phone, connected to the budget's script with a key of its own
 //   newPhone – opens the app on another phone. Options: connect: false (stop before connecting),
-//              demo: true, english: false (keep the Bulgarian default), googleSetUp: false (config.js not filled in)
+//              demo: true, english: false (keep the Bulgarian default), sheet: another file's title (its script)
 //
 // Options (test.use): now – the phones' date and time; budgetOptions – what the budget starts with.
 
@@ -28,7 +28,7 @@ const test = base.test.extend({
 
   newPhone: async ({ browser, context, google, budget, now }, use, testInfo) => {
     const opened = [];
-    const make = async ({ connect = true, demo = false, sheet = budget.title, english = true, googleSetUp = true } = {}) => {
+    const make = async ({ connect = true, demo = false, sheet = budget.title, english = true } = {}) => {
       // The first phone uses the test's own browser context, so it gets traces on failure.
       const ctx = opened.length === 0 ? context : await browser.newContext({
         ...devices['Pixel 7'],
@@ -42,12 +42,11 @@ const test = base.test.extend({
       phone.now = new Date(now);
       await ctx.clock.setFixedTime(phone.now);
       await google.attach(ctx, phone);
-      if (!googleSetUp) {
-        // config.js as it comes in the zip, before README step 3
-        await ctx.route(/\/config\.js$/, (r) => r.fulfill({ contentType: 'text/javascript', body: "window.APP_CONFIG = { CLIENT_ID: 'PASTE_CLIENT_ID', API_KEY: 'PASTE_API_KEY', APP_ID: 'PASTE_APP_ID' };" }));
-      }
       await phone.open({ demo, english });
-      if (connect && !demo && googleSetUp) await phone.connect(sheet);
+      if (connect && !demo) {
+        const script = google.script(google.file(sheet));
+        await phone.connect(script.url, script.addPhone(phone.name));
+      }
       return phone;
     };
     await use(make);
