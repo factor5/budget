@@ -510,24 +510,63 @@ class Phone {
 
   /** The year card as text and numbers. bars: one per month so far, from their labels. */
   async yearSummary() {
-    const card = this.screen().getByRole('region', { name: 'Spending this year' });
+    const y = await this.yearCard('Spending this year');
+    const bars = y.labels.map((label) => { // "March: 1,720 €, one-off 0 €, 2025: 1,900 €"
+      const m = /^(\w+): (.*?€), one-off (.*?€)(?:, (\d{4}): (.*€))?$/.exec(label);
+      return Object.assign({ month: m[1], spending: parseMoney(m[2]), oneOff: parseMoney(m[3]) }, m[4] ? { lastYear: parseMoney(m[5]) } : {});
+    });
+    return Object.assign(y.summary, { bars });
+  }
+
+  /** Year's Spending | Income switch on its chart card. */
+  async showYearChart(side) { await this.screen().getByRole('group', { name: 'Chart type' }).getByRole('button', { name: side }).click(); }
+  async shownYearChart() { return (await this.screen().getByRole('group', { name: 'Chart type' }).getByRole('button', { pressed: true }).textContent()).trim(); }
+
+  /**
+   * Year's Income side as text and numbers. bars: one per month so far. compareColour: 'green' or 'red' for the
+   * percentage against last year. sources: the By source list, each with its total and last year's same months.
+   */
+  async yearIncome() {
+    const y = await this.yearCard('Income this year');
+    const bars = y.labels.map((label) => { // "March: 5,400 €, 2025: 5,200 €"
+      const m = /^(\w+): (.*?€)(?:, (\d{4}): (.*€))?$/.exec(label);
+      return Object.assign({ month: m[1], income: parseMoney(m[2]) }, m[3] ? { lastYear: parseMoney(m[4]) } : {});
+    });
+    const sources = [];
+    for (const item of await y.card.getByRole('list', { name: 'By source' }).getByRole('listitem').all()) {
+      const [source, total, prev] = (await item.innerText()).split('\n').map((s) => s.trim()).filter(Boolean);
+      const m = prev ? /^(\d{4}): (.*?€)(?: · ([+−]?\d+%))?$/.exec(prev) : null;
+      sources.push(Object.assign({ source, total: parseMoney(total) }, m ? { lastYear: parseMoney(m[2]), change: m[3] || '' } : {}));
+    }
+    return Object.assign(y.summary, { bars, sources, compareColour: await this.changeColour(y.card.locator('.y-compare').first()) });
+  }
+
+  async changeColour(where) {
+    const pct = where.locator('.pos, .neg');
+    if (!(await pct.count())) return null;
+    return (await pct.getAttribute('class')).includes('pos') ? 'green' : 'red';
+  }
+
+  // The parts both sides of Year share: heading, total, comparison, average, the bars' labels.
+  async yearCard(name) {
+    const card = this.screen().getByRole('region', { name });
     await expect(card).toBeVisible();
     const lines = (await card.innerText()).split('\n').map((s) => s.trim()).filter(Boolean);
-    const bars = [];
+    const labels = [];
     for (const b of await card.getByRole('button').all()) {
-      const label = await b.getAttribute('aria-label'); // "March: 1,720 €, one-off 0 €, 2025: 1,900 €"
-      const m = /^(\w+): (.*?€), one-off (.*?€)(?:, (\d{4}): (.*€))?$/.exec(label);
-      bars.push(Object.assign({ month: m[1], spending: parseMoney(m[2]), oneOff: parseMoney(m[3]) }, m[4] ? { lastYear: parseMoney(m[5]) } : {}));
+      const label = await b.getAttribute('aria-label');
+      if (label) labels.push(label); // the Spending | Income switch has none
     }
+    const heading = (await card.getByRole('heading').first().textContent()).trim();
+    const at = lines.indexOf(heading);
     const avg = lines.find((l) => /^avg /.test(l));
-    return {
-      heading: lines[0], upTo: lines[1] && /^to /.test(lines[1]) ? lines[1] : '',
+    return { card, labels, summary: {
+      heading, upTo: lines[at + 1] && /^to /.test(lines[at + 1]) ? lines[at + 1] : '',
       total: parseMoney(lines.find((l) => /^[\d,.]+ €$/.test(l))),
       compare: lines.filter((l) => /^Last year, same months/.test(l) || /^·|^[+−]?\d+%$/.test(l)).join(' ').replace(/\s+·\s+/g, ' · '),
       average: avg ? parseMoney(avg.slice(4)) : null,
-      bars,
       text: lines.join('\n'),
-    };
+    } };
   }
   async tapYearBar(month) { await this.screen().getByRole('button', { name: new RegExp('^' + month + ':') }).click(); }
 

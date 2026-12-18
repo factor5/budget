@@ -126,6 +126,7 @@
     settings: Object.assign({ quick: true, modes: true, haptics: true }, store.get(K('settings'), {})),
     month: new Date().getMonth() + 1,
     report: 'month', // Отчет: 'month' or 'year'
+    yearChart: 'spend', // Година's chart: 'spend' or 'income'
     balFresh: false, // the sheet was read since Отчет last showed
     check: null, // where the sheet's Баланс differs from the app's numbers: { year, month, there, here }
     // The file for all years has a year in Баланс!B1; a yearly file (the old layout) hasn't. By file id:
@@ -875,7 +876,7 @@
   // Категории (docs/specs/report-from-entries.md). When online, Отчет reads the sheet again and compares the
   // sheet's Баланс with the app's own numbers. Every year is in the one file (docs/specs/one-file-all-years.md).
   // The counting itself is in report-calc.js, shared with the email report's Apps Script.
-  const { UNKNOWN, calcYear } = ReportCalc;
+  const { UNKNOWN, calcYear, sourceTotals } = ReportCalc;
   // The entries as the phone has them, every year: the sheet's plus the ones still waiting to be sent.
   function phoneData() {
     const q = (k) => queuedAdds(k).map((x) => x.entry);
@@ -1011,39 +1012,47 @@
   }
 
   // Година: a bar per month (regular, one-off on top), the average of finished months, last year's month as a mark.
-  // Last year comes from the same file; with no entries in it there are no marks.
+  // Last year comes from the same file; with no entries in it there are no marks. The Разходи | Приходи switch shows
+  // income the same way, as one plain bar per month, with the totals per source (docs/specs/income-report.md).
   function viewYear(wrap, months, ry, data) {
     const hasLast = [data.entries, data.income, data.invest].some((xs) => xs.some((e) => yearOfIso(e.date) === ry.y - 1));
     const prev = hasLast ? calcYear(data, S.lists.cats, 12, ry.y - 1) : null;
-    const spend = (m) => months[m - 1].spend;
-    const sum = (arr, n) => arr.slice(0, n).reduce((a, x) => a + x.spend, 0);
+    const income = S.yearChart === 'income';
+    const val = (x) => (income ? x.income : x.spend);
+    const sum = (arr, n) => arr.slice(0, n).reduce((a, x) => a + val(x), 0);
     const total = sum(months, ry.lastMonth);
     const avg = ry.finished ? sum(months, ry.finished) / ry.finished : null;
-    const max = Math.max(1, ...months.slice(0, ry.lastMonth).map((x) => x.spend), ...(prev ? prev.map((x) => x.spend) : []), avg || 0) * 1.05;
+    const max = Math.max(1, ...months.slice(0, ry.lastMonth).map(val), ...(prev ? prev.map(val) : []), avg || 0) * 1.05;
     const pct = (v) => (v / max * 100).toFixed(1);
-    const head = h('div', { class: 'y-head' }, h('h2', { text: t('spendYear', { year: ry.y }) }),
+    // More spending is red, more income is green.
+    const change = (a, b) => {
+      const p = b > 0 ? Math.round((a - b) / b * 100) : null;
+      return p == null ? null : h('span', null, ' · ', h('span', { class: (income ? p < 0 : p > 0) ? 'neg' : p ? 'pos' : '' }, (p > 0 ? '+' : p < 0 ? '−' : '') + Math.abs(p) + '%'));
+    };
+    const side = (v, label) => h('button', { type: 'button', 'aria-pressed': String(S.yearChart === v), onclick: () => { S.yearChart = v; renderMain(); } }, label);
+    const kind = h('div', { class: 'seg two', role: 'group', 'aria-label': t('yearChartKind') }, side('spend', t('spendL')), side('income', t('incomeL')));
+    const head = h('div', { class: 'y-head' }, h('h2', { text: t(income ? 'incomeYear' : 'spendYear', { year: ry.y }) }),
       ry.running && ry.y === new Date().getFullYear() ? h('span', { class: 'small muted' }, t('upTo', { date: shortDate(todayIso()) })) : null);
     let compare = null;
     if (prev && ry.finished) {
-      const a = sum(months, ry.finished), b = sum(prev, ry.finished);
-      const p = b > 0 ? Math.round((a - b) / b * 100) : null;
-      compare = h('div', { class: 'small muted y-compare' }, t('lastYearSame', { sum: money0(b) }),
-        p == null ? null : h('span', null, ' · ', h('span', { class: p > 0 ? 'neg' : p < 0 ? 'pos' : '' }, (p > 0 ? '+' : p < 0 ? '−' : '') + Math.abs(p) + '%')));
+      const b = sum(prev, ry.finished);
+      compare = h('div', { class: 'small muted y-compare' }, t('lastYearSame', { sum: money0(b) }), change(sum(months, ry.finished), b));
     }
     const cols = [];
     for (let m = 1; m <= 12; m++) {
-      const x = months[m - 1], pv = prev ? prev[m - 1].spend : null;
+      const x = months[m - 1], pv = prev ? val(prev[m - 1]) : null;
       const bar = h('div', { class: 'y-bar' });
       if (m <= ry.lastMonth) {
-        const one = Math.min(Math.max(0, x.oneOff), x.spend);
-        bar.append(h('div', { class: 'y-stack' + (m === ry.running ? ' running' : ''), style: 'height:' + pct(x.spend) + '%' },
+        const one = income ? 0 : Math.min(Math.max(0, x.oneOff), x.spend);
+        bar.append(h('div', { class: 'y-stack' + (m === ry.running ? ' running' : ''), style: 'height:' + pct(val(x)) + '%' },
           one > 0 ? h('div', { class: 'y-one', style: 'height:' + (one / (x.spend || 1) * 100).toFixed(1) + '%' }) : null,
           h('div', { class: 'y-reg' })));
       }
       if (pv != null) bar.append(h('div', { class: 'y-mark', style: 'bottom:' + pct(pv) + '%' }));
       const initial = h('span', { class: 'y-ini', 'aria-hidden': 'true' }, MONTHS_SHORT[m - 1].charAt(0).toUpperCase());
       if (m <= ry.lastMonth) {
-        const label = t('yearBar', { month: cap(MONTHS[m - 1]), sum: money0(x.spend), oneOff: money0(x.oneOff) })
+        const label = (income ? t('yearIncomeBar', { month: cap(MONTHS[m - 1]), sum: money0(x.income) })
+          : t('yearBar', { month: cap(MONTHS[m - 1]), sum: money0(x.spend), oneOff: money0(x.oneOff) }))
           + (pv != null ? ', ' + t('yearBarPrev', { year: ry.y - 1, sum: money0(pv) }) : '');
         cols.push(h('button', { type: 'button', class: 'y-col', 'aria-label': label, onclick: () => { S.report = 'month'; S.month = m; renderMain(); window.scrollTo(0, 0); } }, bar, initial));
       } else {
@@ -1055,10 +1064,25 @@
     if (avg != null) plot.append(h('div', { class: 'y-avg', style: 'bottom:' + (20 + avg / max * 150).toFixed(1) + 'px' },
       h('span', null, t('avgShort', { sum: money0(avg) }))));
     const sw = (cls, label) => h('span', null, h('i', { class: cls, 'aria-hidden': 'true' }), label);
-    const legend = h('div', { class: 'y-legend tiny muted' }, sw('k-reg', t('regular')), sw('k-one', t('oneOffs')),
+    const legend = h('div', { class: 'y-legend tiny muted' },
+      income ? sw('k-reg', t('incomeLegend')) : [sw('k-reg', t('regular')), sw('k-one', t('oneOffs'))],
       prev ? sw('k-mark', String(ry.y - 1)) : null, avg != null ? sw('k-avg', t('avgFinished')) : null);
-    wrap.append(h('section', { class: 'card year', 'aria-label': t('yearSummary') }, head,
-      h('div', { class: 'y-total' }, money0(total)), compare, plot, legend));
+    wrap.append(h('section', { class: 'card year', 'aria-label': t(income ? 'yearIncomeSummary' : 'yearSummary') }, kind, head,
+      h('div', { class: 'y-total' }, money0(total)), compare, plot, legend, income ? bySource(ry, data, prev && ry.finished, change) : null));
+  }
+
+  // По източници: each source's total this year, and with last year its same finished months and the change.
+  function bySource(ry, data, compare, change) {
+    const now = sourceTotals(data.income, ry.y, ry.lastMonth);
+    const same = compare ? sourceTotals(data.income, ry.y, ry.finished) : new Map();
+    const before = compare ? sourceTotals(data.income, ry.y - 1, ry.finished) : new Map();
+    const names = [...new Set([...now.keys(), ...before.keys()])].filter((s) => now.get(s) || before.get(s));
+    if (!names.length) return null;
+    names.sort((a, b) => (now.get(b) || 0) - (now.get(a) || 0) || (before.get(b) || 0) - (before.get(a) || 0));
+    return h('div', { class: 'y-sources' }, h('h3', { text: t('bySourceYear') }),
+      h('ul', { 'aria-label': t('bySourceYear') }, names.map((s) => h('li', null,
+        h('div', { class: 'bar-top' }, h('span', { style: 'font-weight:500' }, s || t('noSource')), h('b', { style: 'font-weight:600' }, money0(now.get(s) || 0))),
+        before.get(s) ? h('div', { class: 'small muted y-compare' }, t('sourcePrev', { year: ry.y - 1, sum: money0(before.get(s)) }), change(same.get(s) || 0, before.get(s))) : null))));
   }
 
   /* ----- Настройки ----- */

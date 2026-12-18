@@ -286,6 +286,10 @@ button.y-col:active .y-stack { filter: brightness(1.15); }
 .y-legend .k-reg { background: var(--accent); } .y-legend .k-one { background: var(--warn-strong); }
 .y-legend .k-mark { height: 2px; background: var(--ink); }
 .y-legend .k-avg { display: none; }
+.card.year > .seg { margin-bottom: 4px; }
+.y-sources { margin-top: 14px; border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.y-sources h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.y-sources ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .icon-btn { width: 44px; height: 44px; border-radius: 12px; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
 .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
