@@ -26,6 +26,8 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 - [ ] **Cost per car.** ML vs Тойота this year: fuel, repairs, insurance, and cost per month. The car is already saved with every car expense.
 - [ ] **Tap a group in Месец to see its entries.** Opens Последни filtered to that group.
 - [ ] **Biggest expenses this month.** The top 5, to see what made the month expensive.
+- [ ] **Income in Отчет.** Income by source on Месец, and a Разходи | Приходи switch on Година with income per month, the average, last year and totals per source.
+  *Spec agreed (2026-12-18):* [docs/specs/income-report.md](docs/specs/income-report.md).
 - [ ] **Investments over the year.** Deposits per month and the yearly total, read from Инвестиции.
 - [ ] **Net worth view.** Read-only, from the Имущество tab.
 - [ ] **Ask your budget (server).** "How much did the Toyota cost this year?" or "Why was March expensive?", answered from the sheet by an AI model.
@@ -36,6 +38,7 @@ Ideas marked **(server)** need a backend, which reverses the app's "no server of
 - [ ] **Reminders (server).** Push notifications: "Ток not entered yet this month", "3 entries waiting on the phone", "nothing entered for 3 days".
 - [ ] **Monthly report by email (server).** On the 1st: last month's statement compared with the average and with last year. Apps Script can send it.
   *Spec agreed (2026-12-12):* [docs/specs/apps-script-email-report.md](docs/specs/apps-script-email-report.md), with a weekly email and settings in Настройки.
+- [ ] **Income by source in the email report (server).** Add the month's income per source to the monthly email, as Отчет shows it.
 - [ ] **Unusual spending alert (server).** A daily check: "Храна is 40% above usual this month."
 
 ### Catching mistakes
