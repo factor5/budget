@@ -34,8 +34,8 @@ to step through what the browser showed.
 | `add-entries.spec.js` | expenses, cars, one-off, dates, income, deposits, keypad, quick categories |
 | `recent.spec.js` | the Recent list, month and category filters, editing and deleting (shown at once, sent behind) |
 | `search.spec.js` | search on Recent: note and car, several words, with the month and category filters, keyboard and focus, drawing 200 at a time |
-| `month.spec.js` | Report → Month, calculated from the entries: the statement, every group, unknown categories, the average, waiting entries, the self-check against Баланс, errors |
-| `year-view.spec.js` | Report → Year: bars per month, the average of finished months, last year's file (its own entries, read once and kept) and marks, offline |
+| `month.spec.js` | Report → Month, calculated from the entries: the statement, every group, unknown categories, the average, waiting entries, the self-check against Баланс, errors, income by source |
+| `year-view.spec.js` | Report → Year: bars per month, the average of finished months, last year's file (its own entries, read once and kept) and marks, offline, the Spending \| Income switch and income by source |
 | `catch-up.spec.js` | catching up on old expenses: the kept date and when it goes back to today, the date line and its limits, Keep, the duplicate question |
 | `undo.spec.js` | Undo after saving: each entry kind, waiting entries, finding the row, failures, a removed key, the message |
 | `offline.spec.js` | saving, editing and deleting without internet, the waiting queue, sending later, an answer lost on the way (not written twice) |
